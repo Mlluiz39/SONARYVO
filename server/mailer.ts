@@ -56,7 +56,10 @@ export function createMailerFromEnv(): Mailer {
       ? port === 465
       : process.env.SMTP_SECURE === 'true';
   const user = (process.env.SMTP_USER || '').trim();
-  const pass = process.env.SMTP_PASS || '';
+  const rawPass = process.env.SMTP_PASS || '';
+  const pass = host.toLowerCase() === 'smtp.gmail.com'
+    ? rawPass.replace(/\s+/g, '')
+    : rawPass;
   const supportEmail = (process.env.SUPPORT_EMAIL || user || '').trim();
   const from = (
     process.env.MAIL_FROM ||
