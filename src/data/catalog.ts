@@ -6,6 +6,22 @@ export const PRODUCT_SIZE = '18,3 MB';
 export const PRODUCT_ARCH = 'arm64-v8a';
 export const SUPPORT_EMAIL = 'mlluizdevtech@gmail.com';
 
+const SELLER_DOCUMENT = (import.meta.env.VITE_SELLER_DOCUMENT || '').trim();
+const SELLER_ADDRESS = (import.meta.env.VITE_SELLER_ADDRESS || '').trim();
+const SELLER_PHONE = (import.meta.env.VITE_SELLER_PHONE || '').trim();
+
+function sellerDetailsText(): string {
+  const documentDigits = SELLER_DOCUMENT.replace(/\D/g, '');
+  const documentLabel = documentDigits.length === 14 ? 'CNPJ' : 'CPF';
+  return [
+    SELLER_DOCUMENT ? `${documentLabel}: ${SELLER_DOCUMENT}` : '',
+    SELLER_ADDRESS ? `Endereço: ${SELLER_ADDRESS}` : '',
+    SELLER_PHONE ? `Telefone: ${SELLER_PHONE}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function formatBRL(value: number): string {
   return value.toLocaleString('pt-BR', {
     style: 'currency',
@@ -162,6 +178,12 @@ export const LEGAL_DOCS: Record<
       {
         heading: '4. Atendimento',
         text: `Dúvidas, problemas de instalação, troca de aparelho e pedidos de reembolso podem ser encaminhados para ${SUPPORT_EMAIL}, informando o número do pedido.`,
+      },
+      {
+        heading: '5. Dados do fornecedor',
+        text:
+          sellerDetailsText() ||
+          'Dados complementares do fornecedor podem ser solicitados pelo e-mail de suporte.',
       },
     ],
   },

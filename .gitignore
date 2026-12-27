@@ -2,8 +2,8 @@ node_modules/
 build/
 dist/
 server.mjs
-data/
-release/
+/data/
+/release/
 *.sqlite3
 *.sqlite3-shm
 *.sqlite3-wal

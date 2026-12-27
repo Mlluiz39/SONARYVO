@@ -157,6 +157,8 @@ Todas as variáveis estão documentadas no [`.env.example`](.env.example). Nenhu
 | `SUPPORT_EMAIL` | Endereço de suporte exibido e usado como Reply-To. |
 | `SMTP_USER` / `SMTP_PASS` | Conta Gmail e senha de app (2FA ativada). Obrigatórios em `live`. |
 | `MAIL_FROM` | Remetente dos e-mails, ex.: `SONARYVO <mlluizdevtech@gmail.com>`. |
+| `VITE_SELLER_DOCUMENT` | CPF/CNPJ público do fornecedor exibido nos termos. |
+| `VITE_SELLER_ADDRESS` / `VITE_SELLER_PHONE` | Endereço e telefone públicos opcionais do fornecedor. |
 | `DATA_DIR` | Diretório do banco SQLite. |
 | `APK_PATH` | Caminho do APK fora do diretório público. |
 
