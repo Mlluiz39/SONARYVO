@@ -1,0 +1,239 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Compra Confirmada — Audio Wave | ML Apps</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="7a43733f72f70926===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#1D4ED8',
+        'success': '#166534',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'warning': '#9A3412',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFEDD5',
+        'on-warning-container': '#7C2D12',
+        'light-primary': '#0037B0',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1D4ED8',
+        'light-on-primary-container': '#CAD3FF',
+        'light-secondary': '#4D5B94',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#B0BEFE',
+        'light-on-secondary-container': '#3D4C83',
+        'light-tertiary': '#7F2500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#A73400',
+        'light-on-tertiary-container': '#FFC9B7',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8FF',
+        'light-on-background': '#1A1B23',
+        'light-surface': '#FAF8FF',
+        'light-surface-dim': '#D9D9E5',
+        'light-surface-bright': '#FAF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F3F2FE',
+        'light-surface-container': '#EDEDF9',
+        'light-surface-container-high': '#E8E7F3',
+        'light-surface-container-highest': '#E2E1ED',
+        'light-on-surface': '#1A1B23',
+        'light-surface-variant': '#E0E1F4',
+        'light-on-surface-variant': '#434655',
+        'light-outline': '#747686',
+        'light-outline-variant': '#C4C5D7',
+        'light-inverse-surface': '#2E3039',
+        'light-inverse-on-surface': '#F0F0FB',
+        'light-inverse-primary': '#B7C4FF',
+        'dark-primary': '#B7C4FF',
+        'dark-on-primary': '#002682',
+        'dark-primary-container': '#1D4ED8',
+        'dark-on-primary-container': '#CAD3FF',
+        'dark-secondary': '#B7C4FF',
+        'dark-on-secondary': '#1D2C63',
+        'dark-secondary-container': '#35437B',
+        'dark-on-secondary-container': '#A4B2F1',
+        'dark-tertiary': '#FFB59C',
+        'dark-on-tertiary': '#5C1900',
+        'dark-tertiary-container': '#A73400',
+        'dark-on-tertiary-container': '#FFC9B7',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#11131B',
+        'dark-on-background': '#E2E1ED',
+        'dark-surface': '#11131B',
+        'dark-surface-dim': '#11131B',
+        'dark-surface-bright': '#373942',
+        'dark-surface-container-lowest': '#0C0E16',
+        'dark-surface-container-low': '#1A1B23',
+        'dark-surface-container': '#1E1F27',
+        'dark-surface-container-high': '#282932',
+        'dark-surface-container-highest': '#33343D',
+        'dark-on-surface': '#E2E1ED',
+        'dark-surface-variant': '#434655',
+        'dark-on-surface-variant': '#C4C5D7',
+        'dark-outline': '#8E90A0',
+        'dark-outline-variant': '#434655',
+        'dark-inverse-surface': '#E2E1ED',
+        'dark-inverse-on-surface': '#2E3039',
+        'dark-inverse-primary': '#2151DA',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '2px',
+        'DEFAULT': '4px',
+        'md': '6px',
+        'lg': '6px',
+        'xl': '6px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '64px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Space Grotesk"', 'sans-serif'],
+        'headline': ['"Space Grotesk"', 'sans-serif'],
+        'title': ['"Space Grotesk"', 'sans-serif'],
+        'body': ['"IBM Plex Sans"', 'sans-serif'],
+        'label': ['"IBM Plex Sans"', 'sans-serif'],
+        'mono': ['"IBM Plex Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['56px', { lineHeight: '62px', letterSpacing: '-1.2px', fontWeight: '600' }],
+        'display-lg-mobile': ['36px', { lineHeight: '42px', letterSpacing: '-0.8px', fontWeight: '600' }],
+        'headline-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.6px', fontWeight: '600' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '-0.3px', fontWeight: '500' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '500' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.2px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col">
+
+  <header class="bg-light-surface border-b border-light-outline-variant">
+    <div class="max-w-4xl mx-auto px-gutter-md md:px-page-margin h-16 flex items-center justify-between">
+      <a href="../landing-page/AudioWaveLanding.html" class="flex items-center gap-2.5">
+        <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface whitespace-nowrap">Audio Wave</span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant border-l border-light-outline-variant pl-2.5">ML Apps</span>
+      </a>
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant">Etapa 3 de 3 · Liberado</span>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-4xl w-full mx-auto px-gutter-md md:px-page-margin py-12 md:py-16">
+    <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg md:p-gutter-xl flex flex-col gap-gutter-xl">
+      <div class="flex flex-wrap items-start justify-between gap-gutter-md pb-gutter-lg border-b border-light-outline-variant">
+        <div>
+          <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-sm bg-success-container text-on-success-container border border-success/20 font-mono text-mono-sm mb-3">
+            <span class="w-1.5 h-1.5 rounded-sm bg-success" aria-hidden="true"></span>
+            <span data-design-text-token="mono-sm">Pagamento autorizado</span>
+          </span>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-light-on-surface">
+            Compra confirmada.
+          </h1>
+          <p data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface-variant mt-1">
+            O Audio Wave está disponível para download.
+          </p>
+        </div>
+      </div>
+
+      <!-- Tabela objetiva de dados do pedido e licença -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+        <div class="p-gutter-md bg-light-surface-container-low border border-light-outline-variant rounded">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Número do pedido</span>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums mt-1">#AW-2026-08419</p>
+        </div>
+        <div class="p-gutter-md bg-light-surface-container-low border border-light-outline-variant rounded">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Versão do aplicativo</span>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums mt-1">v0.4.0 (arm64-v8a)</p>
+        </div>
+        <div class="p-gutter-md bg-light-surface-container-low border border-light-outline-variant rounded">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Tamanho do arquivo</span>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums mt-1">42,8 MB [confirmar build]</p>
+        </div>
+        <div class="p-gutter-md bg-light-surface-container-low border border-light-outline-variant rounded">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Informações da licença</span>
+          <p data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums mt-1">AWAV-8F42-9C10-3E7B-04D1</p>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant mt-0.5">Individual · 1 aparelho ativo</p>
+        </div>
+      </div>
+
+      <!-- Ação de download condicionada ao backend -->
+      <div class="flex flex-col gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+        <div class="flex flex-wrap items-center gap-gutter-md">
+          <button type="button" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 bg-light-primary text-light-on-primary rounded font-label text-label-lg border border-light-primary hover:bg-light-primary-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+            <span data-design-text-token="label-lg">Baixar APK</span>
+          </button>
+
+          <a href="../install-guide/InstrucoesInstalacao.html" data-design-text-token="label-lg" class="inline-flex items-center justify-center px-gutter-lg py-3.5 bg-light-surface-container-lowest text-light-on-surface rounded font-label text-label-lg border border-light-outline-variant hover:bg-light-surface-container transition-colors duration-state-change">
+            Instruções de instalação
+          </a>
+
+          <a href="../client-portal/AreaCliente.html" data-design-text-token="label-lg" class="inline-flex items-center justify-center px-gutter-md py-3.5 font-label text-label-lg text-light-primary hover:underline underline-offset-4">
+            Acessar minha conta
+          </a>
+        </div>
+
+        <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant">
+          Autorização de download vinculada ao token assinado do servidor após confirmação do pagamento Pix.
+        </p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="border-t border-light-outline-variant bg-light-surface-container-low">
+    <div class="max-w-4xl mx-auto px-gutter-md md:px-page-margin py-gutter-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-sm">
+      <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Audio Wave — Um produto ML Apps.</span>
+      <a href="mailto:suporte@mlapps.com.br" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant hover:text-light-on-surface">Suporte técnico</a>
+    </div>
+  </footer>
+
+
+</body></html>

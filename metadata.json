@@ -1,0 +1,6 @@
+{
+  "name": "Audio Wave — ML Apps",
+  "description": "Um reprodutor de músicas para Android, desenvolvido para quem prefere ter controle sobre sua própria biblioteca musical. Loja oficial, pagamento via Pix, área do cliente e histórico de atualizações.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
