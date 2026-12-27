@@ -9,6 +9,7 @@ export interface Mailer {
     recipientEmail: string,
     entries: Array<{ order: StoredOrder; accessUrl: string }>,
   ): Promise<void>;
+  sendAdminCode(recipientEmail: string, code: string, expiresMinutes: number): Promise<void>;
 }
 
 function escapeHtml(value: string): string {
@@ -189,6 +190,32 @@ export function createMailerFromEnv(): Mailer {
         `Suporte: ${supportEmail}`,
       ].join('\n');
 
+      await send({ to: recipientEmail, subject, text, html });
+    },
+    async sendAdminCode(
+      recipientEmail: string,
+      code: string,
+      expiresMinutes: number,
+    ): Promise<void> {
+      const subject = 'Código de acesso ao painel SONARYVO';
+      const safeCode = escapeHtml(code);
+      const html = emailShell(
+        'Painel administrativo',
+        `${paragraph('Use o código abaixo para entrar no painel administrativo da loja SONARYVO:')}
+         <div style="margin:0 0 18px;padding:18px;background:#f6f4fb;border:1px solid #dedbea;border-radius:6px;text-align:center;">
+           <div style="font-family:Consolas,monospace;font-size:30px;line-height:38px;font-weight:700;letter-spacing:0.16em;color:#11131b;">${safeCode}</div>
+         </div>
+         ${paragraph(`Este código expira em ${expiresMinutes} minutos e só pode ser usado uma vez.`)}
+         ${paragraph('Se você não solicitou este código, ignore esta mensagem e não o compartilhe.')}`,
+      ).replaceAll('__SUPPORT_EMAIL__', escapeHtml(supportEmail));
+      const text = [
+        'Painel administrativo do SONARYVO',
+        '',
+        `Código de acesso: ${code}`,
+        '',
+        `Este código expira em ${expiresMinutes} minutos e só pode ser usado uma vez.`,
+        'Se você não solicitou este código, ignore esta mensagem e não o compartilhe.',
+      ].join('\n');
       await send({ to: recipientEmail, subject, text, html });
     },
   };

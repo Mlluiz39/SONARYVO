@@ -8,6 +8,7 @@ import { ConfirmationPage } from './pages/ConfirmationPage';
 import { InstallGuidePage } from './pages/InstallGuidePage';
 import { LandingPage } from './pages/LandingPage';
 import { PixPaymentPage } from './pages/PixPaymentPage';
+import { AdminPage } from './pages/AdminPage';
 
 function AppRouter() {
   const { route } = useStore();
@@ -28,6 +29,13 @@ function AppRouter() {
 }
 
 export default function App() {
+  if (typeof window !== 'undefined') {
+    const pathname = window.location.pathname.replace(/\/+$/, '');
+    if (pathname === '/admin' || window.location.hash === '#admin') {
+      return <AdminPage />;
+    }
+  }
+
   return (
     <StoreProvider>
       <AppRouter />

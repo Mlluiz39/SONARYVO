@@ -235,6 +235,13 @@ export function getOrder(id: string): StoredOrder | null {
   return row ? rowToOrder(row) : null;
 }
 
+export function getAllOrders(limit = 500): StoredOrder[] {
+  const rows = db()
+    .prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT ?')
+    .all(limit) as Array<Record<string, unknown>>;
+  return rows.map(rowToOrder);
+}
+
 export function deleteOrder(id: string): void {
   db().prepare('DELETE FROM orders WHERE id = ?').run(id);
 }
@@ -289,6 +296,7 @@ export function getApprovedOrdersNeedingWork(limit = 50): StoredOrder[] {
     .prepare(
       `SELECT * FROM orders
        WHERE status = 'aprovado'
+         AND lower(method) NOT LIKE '%cortesia%'
          AND (
            license_key IS NULL
            OR (

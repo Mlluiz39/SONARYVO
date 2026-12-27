@@ -3,7 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createLicenseClient } from './server/licensing';
+import {
+  clearAdminOtp,
+  clearAdminSession,
+  hasAdminSession,
+  issueAdminOtp,
+  setAdminSession,
+  verifyAdminOtp,
+} from './server/adminAuth';
+import {
+  createLicenseClient,
+  type AdminInstallation,
+  type AdminLicense,
+  type CreatedLicense,
+} from './server/licensing';
 import { createMailerFromEnv } from './server/mailer';
 import {
   appendOrderToSession,
@@ -22,6 +35,7 @@ import {
   getApprovedOrdersNeedingWork,
   getApprovedLiveOrders,
   getCancelledOrdersWithActiveLicense,
+  getAllOrders,
   getOrder,
   getOrderByPaymentId,
   getOrdersByEmail,
@@ -31,6 +45,13 @@ import {
   upsertOrder,
 } from './server/storage';
 import type { OrderRecord, PixPaymentStatus } from './src/types/app';
+import type {
+  AdminCourtesyOrderResponse,
+  AdminOrder,
+  AdminOrderDetailResponse,
+  AdminOrdersResponse,
+  AdminSummary,
+} from './src/types/admin';
 
 dotenv.config();
 
@@ -127,6 +148,17 @@ const LICENSE_SERVER_URL = (
 const LICENSE_ADMIN_TOKEN = (process.env.LICENSE_ADMIN_TOKEN || '').trim();
 const licenseClient = createLicenseClient(LICENSE_SERVER_URL, LICENSE_ADMIN_TOKEN);
 const mailer = createMailerFromEnv();
+const ADMIN_EMAIL = (
+  process.env.ADMIN_EMAIL ||
+  SUPPORT_EMAIL ||
+  'mlluizdevtech@gmail.com'
+)
+  .trim()
+  .toLowerCase();
+const ADMIN_SESSION_SECRET = crypto
+  .createHmac('sha256', TOKEN_SECRET)
+  .update('sonaryvo-admin-session')
+  .digest('hex');
 
 if (IS_LIVE) {
   if (!MERCADO_PAGO_TOKEN) {
@@ -271,6 +303,69 @@ function buildAccessUrl(order: StoredOrder, next: 'confirmation' | 'portal' | 'd
   return url.toString();
 }
 
+function isCourtesyOrder(order: StoredOrder): boolean {
+  return order.method.toLowerCase().includes('cortesia');
+}
+
+function toAdminOrder(order: StoredOrder, license: AdminLicense | null): AdminOrder {
+  return {
+    id: order.id,
+    createdAt: order.createdAt,
+    date: order.date,
+    method: order.method,
+    amount: order.amount,
+    status: order.status,
+    mode: order.mode,
+    buyer: {
+      name: order.buyer.name,
+      email: order.buyer.email,
+      ...(order.buyer.cpfLast4 ? { cpfLast4: order.buyer.cpfLast4 } : {}),
+    },
+    ...(order.mpPaymentId ? { mpPaymentId: order.mpPaymentId } : {}),
+    ...(order.mpStatus ? { mpStatus: order.mpStatus } : {}),
+    ...(order.licenseId ? { licenseId: order.licenseId } : {}),
+    ...(order.licenseKey ? { licenseKey: order.licenseKey } : {}),
+    ...(order.licenseCreatedAt ? { licenseCreatedAt: order.licenseCreatedAt } : {}),
+    ...(order.licenseRevokedAt ? { licenseRevokedAt: order.licenseRevokedAt } : {}),
+    ...(order.approvedAt ? { approvedAt: order.approvedAt } : {}),
+    ...(order.emailSentAt ? { emailSentAt: order.emailSentAt } : {}),
+    emailAttempts: order.emailAttempts,
+    ...(order.emailLastError ? { emailLastError: order.emailLastError } : {}),
+    license,
+  };
+}
+
+function summarizeAdmin(orders: StoredOrder[], licenses: AdminLicense[]): AdminSummary {
+  const paid = orders.filter((order) => order.status === 'aprovado' && order.amount > 0);
+  const revenue = Math.round(paid.reduce((sum, order) => sum + order.amount, 0) * 100) / 100;
+  return {
+    orders: {
+      total: orders.length,
+      paid: paid.length,
+      pending: orders.filter((order) => order.status === 'pendente').length,
+      courtesy: orders.filter(isCourtesyOrder).length,
+      revenue,
+    },
+    licenses: {
+      total: licenses.length,
+      active: licenses.filter((license) => license.status === 'active').length,
+      revoked: licenses.filter((license) => license.status === 'revoked').length,
+      activated: licenses.filter((license) => Boolean(license.activeInstallId)).length,
+    },
+  };
+}
+
+async function fetchAdminLicenses(): Promise<{ licenses: AdminLicense[]; error?: string }> {
+  if (!licenseClient.configured) {
+    return { licenses: [], error: 'Worker de licenças não configurado.' };
+  }
+  try {
+    return { licenses: await licenseClient.listLicenses() };
+  } catch (error) {
+    return { licenses: [], error: errorMessage(error) };
+  }
+}
+
 function accessTarget(orderId: string, next: string): string {
   const url = new URL(APP_URL);
   url.pathname = '/';
@@ -409,6 +504,7 @@ async function processEmailDelivery(orderId: string): Promise<void> {
     ) {
       return;
     }
+    if (order.method.toLowerCase().includes('cortesia')) return;
     const now = Date.now();
     if (order.emailNextAttemptAt && order.emailNextAttemptAt > now) return;
 
@@ -519,6 +615,14 @@ function asyncRoute(
   };
 }
 
+function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!hasAdminSession(req, ADMIN_SESSION_SECRET)) {
+    res.status(401).json({ error: 'Sessão administrativa inválida ou expirada.' });
+    return;
+  }
+  next();
+}
+
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function rateLimit(name: string, max: number, windowMs: number) {
@@ -617,6 +721,12 @@ async function startServer(): Promise<void> {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  app.use((req, res, next) => {
+    if (req.path === '/admin' || req.path.startsWith('/admin/')) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+    next();
+  });
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -644,6 +754,368 @@ async function startServer(): Promise<void> {
       licenseConfigured: licenseClient.configured,
     });
   });
+
+  app.post(
+    '/api/admin/auth/request',
+    rateLimit('admin-auth-request', 5, 15 * 60_000),
+    asyncRoute(async (_req, res) => {
+      if (!mailer.configured) {
+        res.status(503).json({
+          error: 'Envio de e-mail não configurado. Não é possível enviar o código administrativo.',
+        });
+        return;
+      }
+      const issued = issueAdminOtp(ADMIN_SESSION_SECRET);
+      if ('cooldownMs' in issued) {
+        res.status(429).json({
+          error: `Aguarde ${Math.ceil(issued.cooldownMs / 1000)} segundos para pedir outro código.`,
+          retryAfterSeconds: Math.ceil(issued.cooldownMs / 1000),
+        });
+        return;
+      }
+      try {
+        await mailer.sendAdminCode(ADMIN_EMAIL, issued.code, 10);
+      } catch (error) {
+        clearAdminOtp();
+        console.error('[admin] falha ao enviar código:', errorMessage(error));
+        res.status(502).json({
+          error: 'Não foi possível enviar o código administrativo. Tente novamente.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        message: 'Código enviado para o e-mail administrativo. Ele expira em 10 minutos.',
+      });
+    }),
+  );
+
+  app.post(
+    '/api/admin/auth/verify',
+    rateLimit('admin-auth-verify', 30, 15 * 60_000),
+    (req, res) => {
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      const result = verifyAdminOtp(ADMIN_SESSION_SECRET, code);
+      if (result === 'ok') {
+        setAdminSession(res, ADMIN_SESSION_SECRET, IS_PROD);
+        res.json({ ok: true });
+        return;
+      }
+      if (result === 'locked') {
+        res.status(429).json({ error: 'Muitas tentativas inválidas. Peça um novo código.' });
+        return;
+      }
+      res.status(401).json({
+        error:
+          result === 'expired'
+            ? 'Código expirado ou inexistente. Peça um novo código.'
+            : 'Código inválido.',
+      });
+    },
+  );
+
+  app.post('/api/admin/auth/logout', (req, res) => {
+    clearAdminSession(req, ADMIN_SESSION_SECRET, res, IS_PROD);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/me', (req, res) => {
+    if (!hasAdminSession(req, ADMIN_SESSION_SECRET)) {
+      res.status(401).json({ error: 'Sessão administrativa inválida ou expirada.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.get(
+    '/api/admin/orders',
+    requireAdmin,
+    asyncRoute(async (_req, res) => {
+      const licenseResult = await fetchAdminLicenses();
+      const licensesById = new Map(
+        licenseResult.licenses.map((license) => [license.id, license]),
+      );
+      const orders = getAllOrders(500);
+      const payload: AdminOrdersResponse = {
+        orders: orders.map((order) =>
+          toAdminOrder(
+            order,
+            order.licenseId ? licensesById.get(order.licenseId) ?? null : null,
+          ),
+        ),
+        summary: summarizeAdmin(orders, licenseResult.licenses),
+        ...(licenseResult.error ? { licenseError: licenseResult.error } : {}),
+      };
+      res.json(payload);
+    }),
+  );
+
+  app.get(
+    '/api/admin/orders/:orderId',
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const orderId = decodeURIComponent(String(req.params.orderId || ''));
+      const order = getOrder(orderId);
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      let license: AdminLicense | null = null;
+      let installations: AdminInstallation[] = [];
+      let licenseError: string | undefined;
+      if (order.licenseId) {
+        if (!licenseClient.configured) {
+          licenseError = 'Worker de licenças não configurado.';
+        } else {
+          try {
+            const details = await licenseClient.getLicenseDetails(order.licenseId);
+            license = details.license;
+            installations = details.installations;
+          } catch (error) {
+            licenseError = errorMessage(error);
+          }
+        }
+      }
+      const payload: AdminOrderDetailResponse = {
+        order: toAdminOrder(order, license),
+        installations,
+        ...(licenseError ? { licenseError } : {}),
+      };
+      res.json(payload);
+    }),
+  );
+
+  app.post(
+    '/api/admin/orders/:orderId/resend-email',
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const order = getOrder(decodeURIComponent(String(req.params.orderId || '')));
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      if (!mailer.configured) {
+        res.status(503).json({ error: 'Envio de e-mail não configurado.' });
+        return;
+      }
+      try {
+        await mailer.sendRecovery(order.buyer.email, [
+          { order, accessUrl: buildAccessUrl(order, 'portal') },
+        ]);
+      } catch (error) {
+        console.error(`[admin] falha ao reenviar e-mail ${order.id}:`, errorMessage(error));
+        res.status(502).json({ error: 'Não foi possível enviar o e-mail agora.' });
+        return;
+      }
+      const now = Date.now();
+      order.emailSentAt = now;
+      order.emailNextAttemptAt = undefined;
+      order.emailLastError = undefined;
+      order.updatedAt = now;
+      upsertOrder(order);
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/admin/orders/:orderId/revoke-access',
+    requireAdmin,
+    (req, res) => {
+      const order = getOrder(decodeURIComponent(String(req.params.orderId || '')));
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      order.accessNonce = crypto.randomBytes(16).toString('hex');
+      order.updatedAt = Date.now();
+      upsertOrder(order);
+      res.json({ ok: true });
+    },
+  );
+
+  app.post(
+    '/api/admin/orders/:orderId/license/revoke',
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const order = getOrder(decodeURIComponent(String(req.params.orderId || '')));
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      if (!order.licenseId) {
+        res.status(409).json({ error: 'Este pedido não possui licença.' });
+        return;
+      }
+      if (!licenseClient.configured) {
+        res.status(503).json({ error: 'Worker de licenças não configurado.' });
+        return;
+      }
+      try {
+        await licenseClient.revokeLicense(order.licenseId);
+      } catch (error) {
+        console.error(`[admin] falha ao revogar licença ${order.licenseId}:`, errorMessage(error));
+        res.status(502).json({ error: 'Não foi possível revogar a licença no Worker.' });
+        return;
+      }
+      const now = Date.now();
+      order.licenseRevokedAt = now;
+      order.updatedAt = now;
+      upsertOrder(order);
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/admin/orders/:orderId/license/restore',
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const order = getOrder(decodeURIComponent(String(req.params.orderId || '')));
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      if (!order.licenseId) {
+        res.status(409).json({ error: 'Este pedido não possui licença.' });
+        return;
+      }
+      if (order.status !== 'aprovado') {
+        res.status(409).json({
+          error: 'Só é possível restaurar licenças de pedidos aprovados. Pedidos estornados continuam revogados.',
+        });
+        return;
+      }
+      if (!licenseClient.configured) {
+        res.status(503).json({ error: 'Worker de licenças não configurado.' });
+        return;
+      }
+      try {
+        await licenseClient.restoreLicense(order.licenseId);
+      } catch (error) {
+        console.error(`[admin] falha ao restaurar licença ${order.licenseId}:`, errorMessage(error));
+        res.status(502).json({ error: 'Não foi possível restaurar a licença no Worker.' });
+        return;
+      }
+      const now = Date.now();
+      order.licenseRevokedAt = undefined;
+      order.updatedAt = now;
+      upsertOrder(order);
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/admin/orders/:orderId/license/reset',
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const order = getOrder(decodeURIComponent(String(req.params.orderId || '')));
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      if (!order.licenseId) {
+        res.status(409).json({ error: 'Este pedido não possui licença.' });
+        return;
+      }
+      if (!licenseClient.configured) {
+        res.status(503).json({ error: 'Worker de licenças não configurado.' });
+        return;
+      }
+      try {
+        await licenseClient.resetLicense(order.licenseId);
+      } catch (error) {
+        console.error(`[admin] falha ao resetar aparelho ${order.licenseId}:`, errorMessage(error));
+        res.status(502).json({ error: 'Não foi possível resetar o aparelho no Worker.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/admin/courtesy-orders',
+    requireAdmin,
+    asyncRoute(async (req, res) => {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const email =
+        typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+      if (name.length < 2 || name.length > 120) {
+        res.status(400).json({ error: 'Informe o nome do destinatário da cortesia.' });
+        return;
+      }
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Informe um e-mail válido para a cortesia.' });
+        return;
+      }
+      if (note.length > 200) {
+        res.status(400).json({ error: 'A observação pode ter no máximo 200 caracteres.' });
+        return;
+      }
+      if (!licenseClient.configured) {
+        res.status(503).json({ error: 'Worker de licenças não configurado.' });
+        return;
+      }
+      const noteText = `Cortesia - ${note || name}`.slice(0, 400);
+      let created: CreatedLicense;
+      try {
+        created = await licenseClient.createLicense(email, noteText);
+      } catch (error) {
+        console.error('[admin] falha ao criar licença de cortesia:', errorMessage(error));
+        res.status(502).json({ error: 'Não foi possível criar a licença no Worker.' });
+        return;
+      }
+      let orderId = generateOrderId();
+      while (getOrder(orderId)) {
+        orderId = generateOrderId();
+      }
+      const now = Date.now();
+      const order: StoredOrder = {
+        id: orderId,
+        createdAt: now,
+        updatedAt: now,
+        date: formatDateBR(now),
+        method: 'Cortesia',
+        amount: 0,
+        status: 'aprovado',
+        mode: 'live',
+        buyer: { name, email },
+        pixCode: '',
+        expiresAt: now + 365 * 24 * 60 * 60 * 1000,
+        licenseId: created.id,
+        licenseKey: created.key,
+        licenseCreatedAt: now,
+        approvedAt: now,
+        emailAttempts: 0,
+        version: PRODUCT_VERSION,
+        fileSize: PRODUCT_SIZE,
+        accessNonce: crypto.randomBytes(16).toString('hex'),
+      };
+      try {
+        upsertOrder(order);
+      } catch (error) {
+        try {
+          await licenseClient.revokeLicense(created.id);
+        } catch (revokeError) {
+          console.error(
+            `[admin] falha ao desfazer licença ${created.id}:`,
+            errorMessage(revokeError),
+          );
+        }
+        throw error;
+      }
+      const payload: AdminCourtesyOrderResponse = {
+        ok: true,
+        order: toAdminOrder(order, {
+          id: created.id,
+          email,
+          note: noteText,
+          status: 'active',
+        }),
+        licenseKey: created.key,
+      };
+      res.status(201).json(payload);
+    }),
+  );
 
   app.post(
     '/api/payments/pix',

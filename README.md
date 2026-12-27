@@ -162,6 +162,7 @@ Todas as variáveis estão documentadas no [`.env.example`](.env.example). Nenhu
 | `LICENSE_SERVER_URL` | URL do Worker de licenças. |
 | `LICENSE_ADMIN_TOKEN` | Token admin do Worker. Obrigatório em `live`. |
 | `SUPPORT_EMAIL` | Endereço de suporte exibido e usado como Reply-To. |
+| `ADMIN_EMAIL` | E-mail que recebe os códigos de acesso ao painel administrativo (padrão: `SUPPORT_EMAIL`). |
 | `SMTP_USER` / `SMTP_PASS` | Conta Gmail e senha de app (2FA ativada). Obrigatórios em `live`. |
 | `MAIL_FROM` | Remetente dos e-mails, ex.: `SONARYVO <mlluizdevtech@gmail.com>`. |
 | `VITE_SELLER_DOCUMENT` | CPF/CNPJ público do fornecedor exibido nos termos. |
@@ -189,6 +190,19 @@ A loja é publicada em `https://sonaryvo.mlluizdevtech.com.br` na VPS `juuh` (Ub
 
 O servidor valida as credenciais obrigatórias no modo `live` e se recusa a subir sem licenças, e-mail ou segredo de sessão. Sem credenciais de pagamento em produção, o checkout fica `unavailable` em vez de vender em modo falso.
 
+### Painel administrativo
+
+O painel fica em `https://sonaryvo.mlluizdevtech.com.br/admin` e não tem link na loja pública. O acesso é feito por um código de 6 dígitos enviado ao `ADMIN_EMAIL`, com validade de 10 minutos. A sessão administrativa dura 8 horas, usa cookie `HttpOnly`/`SameSite=Strict` restrito a `/api/admin` e é invalidada no servidor ao clicar em **Sair**.
+
+No painel é possível:
+
+- ver receita confirmada, pedidos pagos, pendentes, cortesias e licenças;
+- buscar por pedido, comprador, chave ou observação;
+- abrir os detalhes de cada pedido, incluindo chave, status da licença e aparelhos vinculados;
+- reenviar o e-mail de acesso, revogar acessos web, revogar/restaurar licença e resetar o aparelho;
+- criar uma licença de cortesia vinculada a um pedido;
+- exportar os pedidos em CSV.
+
 ---
 
 ## API do servidor
@@ -206,6 +220,12 @@ O servidor valida as credenciais obrigatórias no modo `live` e se recusa a subi
 | `POST` | `/api/orders/recover` | Envia por e-mail os links dos pedidos do endereço informado. |
 | `GET` | `/api/orders/:orderId/access` | Valida o token do link, define o cookie de sessão e redireciona. |
 | `POST` | `/api/orders/signout` | Limpa o cookie de sessão. |
+| `POST` | `/api/admin/auth/request` | Envia um código de uso único ao `ADMIN_EMAIL`. |
+| `POST` | `/api/admin/auth/verify` | Valida o código e cria a sessão administrativa. |
+| `GET` | `/api/admin/orders` | Lista pedidos, resumo financeiro e status das licenças. |
+| `GET` | `/api/admin/orders/:id` | Detalhes do pedido, licença e aparelhos. |
+| `POST` | `/api/admin/orders/:id/*` | Ações administrativas: reenviar e-mail, revogar acesso, revogar/restaurar licença e resetar aparelho. |
+| `POST` | `/api/admin/courtesy-orders` | Cria licença e pedido de cortesia. |
 
 ### Segurança e privacidade
 
@@ -217,6 +237,7 @@ O servidor valida as credenciais obrigatórias no modo `live` e se recusa a subi
 - Links de acesso expiram e podem ser revogados por pedido; a revogação gira o segredo de acesso daquele pedido e invalida cookies/links antigos.
 - A licença é revogada automaticamente quando o Mercado Pago informa estorno ou contestação.
 - O site registra o pedido em SQLite e não usa `localStorage` para autenticar o comprador.
+- O painel administrativo exige código por e-mail, tem rate limit e sessão revogável; dados completos de compradores não ficam disponíveis na página pública.
 
 ---
 
