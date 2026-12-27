@@ -36,6 +36,15 @@ const STATUS_BADGE_MAP: Record<PixPaymentStatus, { label: string; className: str
   },
 };
 
+const COURTESY_BADGE = {
+  label: 'Cortesia',
+  className: 'bg-success-container text-on-success-container',
+};
+
+function isCourtesyOrder(order: { method: string }): boolean {
+  return order.method.toLowerCase().includes('cortesia');
+}
+
 function RecoveryForm({ defaultEmail = '' }: { defaultEmail?: string }) {
   const { recoverOrders } = useStore();
   const [email, setEmail] = useState(defaultEmail);
@@ -234,7 +243,9 @@ export function ClientPortalPage() {
     );
   }
 
-  const badge = STATUS_BADGE_MAP[activeOrder.status];
+  const badge = isCourtesyOrder(activeOrder)
+    ? COURTESY_BADGE
+    : STATUS_BADGE_MAP[activeOrder.status];
   const licenseReady = activeOrder.status === 'aprovado' && activeOrder.licenseKey !== '';
   const canRetryPayment =
     activeOrder.status === 'expirado' || activeOrder.status === 'cancelado';
@@ -506,7 +517,9 @@ export function ClientPortalPage() {
                   </thead>
                   <tbody className="divide-y divide-light-outline-variant">
                     {orders.map((order) => {
-                      const rowBadge = STATUS_BADGE_MAP[order.status];
+                      const rowBadge = isCourtesyOrder(order)
+                        ? COURTESY_BADGE
+                        : STATUS_BADGE_MAP[order.status];
                       const selected = order.id === activeOrder.id;
                       return (
                         <tr key={order.id}>

@@ -260,7 +260,7 @@ function createAccessToken(order: StoredOrder): string {
   );
 }
 
-function buildAccessUrl(order: StoredOrder, next: 'confirmation' | 'portal'): string {
+function buildAccessUrl(order: StoredOrder, next: 'confirmation' | 'portal' | 'download'): string {
   const token = createAccessToken(order);
   const url = new URL(APP_URL);
   url.pathname = '/api/orders/' + encodeURIComponent(order.id) + '/access';
@@ -931,9 +931,12 @@ async function startServer(): Promise<void> {
       IS_PROD,
       SESSION_TTL_MS,
     );
-    const next = typeof req.query.next === 'string' && req.query.next === 'portal'
-      ? 'portal'
-      : 'confirmation';
+    const nextParam = typeof req.query.next === 'string' ? req.query.next : 'confirmation';
+    if (nextParam === 'download') {
+      res.redirect(302, `/api/downloads/${encodeURIComponent(order.id)}`);
+      return;
+    }
+    const next = nextParam === 'portal' ? 'portal' : 'confirmation';
     res.redirect(302, accessTarget(orderId, next));
   });
 
