@@ -120,6 +120,7 @@ export function createMailerFromEnv(): Mailer {
          </div>
          ${button('Baixar o APK e acessar a compra', accessUrl)}
          ${paragraph('Instale o APK em um aparelho Android arm64-v8a e informe a chave acima na primeira abertura. A licença vale para 1 aparelho ativo por vez.')}
+         ${paragraph('Por segurança, o link de acesso tem validade limitada. Se ele expirar, peça novos links na Área do cliente usando o e-mail da compra.')}
          ${paragraph('Se o botão não funcionar, copie e cole este endereço no navegador:<br><span style="word-break:break-all;color:#0037b0;">' + escapeHtml(accessUrl) + '</span>')}
          ${paragraph('Precisa de ajuda? Responda este e-mail ou escreva para ' + escapeHtml(supportEmail) + '.')}`,
       ).replaceAll('__SUPPORT_EMAIL__', escapeHtml(supportEmail));
@@ -135,6 +136,7 @@ export function createMailerFromEnv(): Mailer {
         '',
         'Instale o APK em um aparelho Android arm64-v8a e informe a chave na primeira abertura.',
         'A licença vale para 1 aparelho ativo por vez.',
+        'Por segurança, o link de acesso tem validade limitada. Se ele expirar, peça novos links na Área do cliente.',
         '',
         `Suporte: ${supportEmail}`,
         'SONARYVO — um produto ML Apps.',
@@ -168,7 +170,7 @@ export function createMailerFromEnv(): Mailer {
 
       const html = emailShell(
         'Seus pedidos',
-        `${paragraph('Encontramos pedidos associados a este e-mail. Use os links abaixo para abrir cada compra e baixar o APK.')}${items}${paragraph('Se você não solicitou este e-mail, ignore esta mensagem. Por segurança, não compartilhe os links recebidos.')}${paragraph('Suporte: ' + escapeHtml(supportEmail))}`,
+        `${paragraph('Encontramos pedidos associados a este e-mail. Use os links abaixo para abrir cada compra e baixar o APK.')}${items}${paragraph('Os links têm validade limitada por segurança. Se expirarem, solicite novos links na Área do cliente.')}${paragraph('Se você não solicitou este e-mail, ignore esta mensagem. Por segurança, não compartilhe os links recebidos.')}${paragraph('Suporte: ' + escapeHtml(supportEmail))}`,
       ).replaceAll('__SUPPORT_EMAIL__', escapeHtml(supportEmail));
 
       const text = [
@@ -183,6 +185,7 @@ export function createMailerFromEnv(): Mailer {
           '',
         ]),
         'Se você não solicitou este e-mail, ignore esta mensagem.',
+        'Os links têm validade limitada por segurança.',
         `Suporte: ${supportEmail}`,
       ].join('\n');
 

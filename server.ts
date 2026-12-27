@@ -11,6 +11,7 @@ import {
   createOrderToken,
   isOrderAuthorized,
   readOrderSession,
+  removeOrderFromSession,
   verifyOrderToken,
 } from './server/session';
 import {
@@ -19,6 +20,7 @@ import {
   closeStorage,
   deleteOrder,
   getApprovedOrdersNeedingWork,
+  getApprovedLiveOrders,
   getCancelledOrdersWithActiveLicense,
   getOrder,
   getOrderByPaymentId,
@@ -56,6 +58,25 @@ const PRODUCT_SIZE =
     ? `${(PRODUCT_APK_SIZE / 1_000_000).toFixed(1).replace('.', ',')} MB`
     : '18,3 MB';
 const SUPPORT_EMAIL = (process.env.SUPPORT_EMAIL || 'mlluizdevtech@gmail.com').trim();
+
+function readDays(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > 90) return fallback;
+  return Math.floor(parsed);
+}
+
+const ACCESS_LINK_TTL_DAYS = readDays('ACCESS_LINK_TTL_DAYS', 7);
+const SESSION_TTL_DAYS = readDays('SESSION_TTL_DAYS', 30);
+const ACCESS_LINK_TTL_MS = ACCESS_LINK_TTL_DAYS * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
+const RECONCILE_INTERVAL_MS = Math.max(
+  1_000,
+  Math.floor((Number(process.env.RECONCILE_INTERVAL_SECONDS) || 30) * 1000),
+);
+const REFUND_CHECK_INTERVAL_MS = Math.max(
+  1_000,
+  Math.floor((Number(process.env.REFUND_CHECK_INTERVAL_SECONDS) || 60) * 1000),
+);
 
 const MERCADO_PAGO_TOKEN = (process.env.MERCADO_PAGO_ACCESS_TOKEN || '').trim();
 const MERCADO_PAGO_WEBHOOK_SECRET = (process.env.MERCADO_PAGO_WEBHOOK_SECRET || '').trim();
@@ -230,14 +251,19 @@ function buildDemoPixCode(orderId: string, amount: number): string {
   )}5802BR5915ML APPS DIGITAL6009SAO PAULO62190515${cleanId}PIX6304A1B2`;
 }
 
-function signOrderToken(orderId: string): string {
-  return createOrderToken(TOKEN_SECRET, orderId);
+function createAccessToken(order: StoredOrder): string {
+  return createOrderToken(
+    TOKEN_SECRET,
+    order.id,
+    order.accessNonce,
+    Date.now() + ACCESS_LINK_TTL_MS,
+  );
 }
 
-function buildAccessUrl(orderId: string, next: 'confirmation' | 'portal'): string {
-  const token = signOrderToken(orderId);
+function buildAccessUrl(order: StoredOrder, next: 'confirmation' | 'portal'): string {
+  const token = createAccessToken(order);
   const url = new URL(APP_URL);
-  url.pathname = '/api/orders/' + encodeURIComponent(orderId) + '/access';
+  url.pathname = '/api/orders/' + encodeURIComponent(order.id) + '/access';
   url.search = '';
   url.hash = '';
   url.searchParams.set('token', token);
@@ -253,6 +279,41 @@ function accessTarget(orderId: string, next: string): string {
   url.searchParams.set('pedido', orderId);
   url.hash = next === 'portal' ? 'area-do-cliente' : 'compra-confirmada';
   return url.toString();
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function sendAccessLinkError(
+  res: Response,
+  status: number,
+  title: string,
+  message: string,
+): void {
+  res
+    .status(status)
+    .type('html')
+    .send(`<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escapeHtml(title)} | SONARYVO</title>
+  </head>
+  <body>
+    <main>
+      <h1>${escapeHtml(title)}</h1>
+      <p>${escapeHtml(message)}</p>
+      <p><a href="${escapeHtml(`${APP_URL}/#area-do-cliente`)}">Abrir a Área do cliente</a></p>
+    </main>
+  </body>
+</html>`);
 }
 
 async function fetchMpPayment(
@@ -352,7 +413,7 @@ async function processEmailDelivery(orderId: string): Promise<void> {
     if (order.emailNextAttemptAt && order.emailNextAttemptAt > now) return;
 
     try {
-      await mailer.sendPurchase(order, buildAccessUrl(order.id, 'confirmation'));
+      await mailer.sendPurchase(order, buildAccessUrl(order, 'confirmation'));
       order.emailSentAt = Date.now();
       order.emailNextAttemptAt = undefined;
       order.emailLastError = undefined;
@@ -407,6 +468,8 @@ async function refreshOrderPayment(order: StoredOrder): Promise<StoredOrder> {
   return getOrder(order.id) || order;
 }
 
+let lastApprovedRefreshAt = 0;
+
 async function reconcileOrders(): Promise<void> {
   if (!IS_LIVE) return;
   try {
@@ -430,6 +493,17 @@ async function reconcileOrders(): Promise<void> {
         await ensureOrderFulfillment(order.id);
       } catch (error) {
         console.error(`[reconcile] falha na revogação ${order.id}:`, errorMessage(error));
+      }
+    }
+    const now = Date.now();
+    if (now - lastApprovedRefreshAt >= REFUND_CHECK_INTERVAL_MS) {
+      lastApprovedRefreshAt = now;
+      for (const order of getApprovedLiveOrders()) {
+        try {
+          await refreshOrderPayment(order);
+        } catch (error) {
+          console.error(`[reconcile] falha ao verificar reembolso ${order.id}:`, errorMessage(error));
+        }
       }
     }
   } finally {
@@ -505,7 +579,7 @@ function startReconciler(): void {
   void run();
   const timer = setInterval(() => {
     void run();
-  }, 30_000);
+  }, RECONCILE_INTERVAL_MS);
   timer.unref();
 }
 
@@ -564,6 +638,8 @@ async function startServer(): Promise<void> {
       supportEmail: SUPPORT_EMAIL,
       fileSize: PRODUCT_SIZE,
       apkFilename: APK_FILENAME,
+      accessLinkTtlDays: ACCESS_LINK_TTL_DAYS,
+      sessionTtlDays: SESSION_TTL_DAYS,
       emailConfigured: mailer.configured,
       licenseConfigured: licenseClient.configured,
     });
@@ -621,6 +697,7 @@ async function startServer(): Promise<void> {
         emailAttempts: 0,
         version: PRODUCT_VERSION,
         fileSize: PRODUCT_SIZE,
+        accessNonce: crypto.randomBytes(16).toString('hex'),
         ...(isDemo ? { licenseKey: generateDemoLicenseKey(), licenseCreatedAt: now } : {}),
       };
 
@@ -630,7 +707,15 @@ async function startServer(): Promise<void> {
         order.pixCode = buildDemoPixCode(order.id, PRODUCT_PRICE_BRL);
         order.updatedAt = Date.now();
         upsertOrder(order);
-        appendOrderToSession(req, res, order.id, TOKEN_SECRET, IS_PROD);
+        appendOrderToSession(
+          req,
+          res,
+          order.id,
+          order.accessNonce,
+          TOKEN_SECRET,
+          IS_PROD,
+          SESSION_TTL_MS,
+        );
         res.status(201).json({ order: toPublicOrder(order) });
         return;
       }
@@ -705,7 +790,15 @@ async function startServer(): Promise<void> {
         }
         order.updatedAt = Date.now();
         upsertOrder(order);
-        appendOrderToSession(req, res, order.id, TOKEN_SECRET, IS_PROD);
+        appendOrderToSession(
+          req,
+          res,
+          order.id,
+          order.accessNonce,
+          TOKEN_SECRET,
+          IS_PROD,
+          SESSION_TTL_MS,
+        );
 
         if (order.status === 'aprovado') {
           await ensureOrderFulfillment(order.id);
@@ -725,8 +818,14 @@ async function startServer(): Promise<void> {
   app.get(
     '/api/orders',
     asyncRoute(async (req, res) => {
-      const ids = readOrderSession(req, TOKEN_SECRET).filter((id) => getOrder(id));
-      res.json({ orders: getOrdersByIds(ids).map(toPublicOrder) });
+      const session = readOrderSession(req, TOKEN_SECRET);
+      const entries = session?.orders ?? [];
+      const validEntries = entries.filter((entry) => {
+        const order = getOrder(entry.id);
+        return Boolean(order && order.accessNonce === entry.nonce);
+      });
+      const orders = getOrdersByIds(validEntries.map((entry) => entry.id));
+      res.json({ orders: orders.map(toPublicOrder) });
     }),
   );
 
@@ -754,7 +853,7 @@ async function startServer(): Promise<void> {
             email,
             orders.map((order) => ({
               order,
-              accessUrl: buildAccessUrl(order.id, 'portal'),
+              accessUrl: buildAccessUrl(order, 'portal'),
             })),
           );
         } catch (error) {
@@ -777,19 +876,61 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  app.post('/api/orders/:orderId/revoke-access', (req, res) => {
+    const orderId = decodeURIComponent(String(req.params.orderId || ''));
+    const order = getOrder(orderId);
+    if (!order || !isOrderAuthorized(req, order, TOKEN_SECRET)) {
+      res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
+      return;
+    }
+    order.accessNonce = crypto.randomBytes(16).toString('hex');
+    order.updatedAt = Date.now();
+    upsertOrder(order);
+    removeOrderFromSession(req, res, orderId, TOKEN_SECRET, IS_PROD);
+    res.json({ ok: true });
+  });
+
   app.get('/api/orders/:orderId/access', (req, res) => {
     const orderId = decodeURIComponent(String(req.params.orderId || ''));
     const token = typeof req.query.token === 'string' ? req.query.token : '';
-    if (!verifyOrderToken(TOKEN_SECRET, orderId, token)) {
-      res.status(401).json({ error: 'Link de acesso inválido.' });
-      return;
-    }
     const order = getOrder(orderId);
     if (!order) {
-      res.status(404).json({ error: 'Pedido não encontrado.' });
+      sendAccessLinkError(res, 404, 'Pedido não encontrado', 'Este pedido não existe mais.');
       return;
     }
-    appendOrderToSession(req, res, orderId, TOKEN_SECRET, IS_PROD);
+    const result = verifyOrderToken(
+      TOKEN_SECRET,
+      order.id,
+      order.accessNonce,
+      token,
+    );
+    if (result === 'expired') {
+      sendAccessLinkError(
+        res,
+        410,
+        'Link de acesso expirado',
+        'Por segurança, os links de acesso têm validade limitada. Peça novos links na Área do cliente usando o e-mail da compra.',
+      );
+      return;
+    }
+    if (result !== 'ok') {
+      sendAccessLinkError(
+        res,
+        401,
+        'Link de acesso inválido',
+        'Este link foi substituído ou revogado. Peça novos links na Área do cliente usando o e-mail da compra.',
+      );
+      return;
+    }
+    appendOrderToSession(
+      req,
+      res,
+      order.id,
+      order.accessNonce,
+      TOKEN_SECRET,
+      IS_PROD,
+      SESSION_TTL_MS,
+    );
     const next = typeof req.query.next === 'string' && req.query.next === 'portal'
       ? 'portal'
       : 'confirmation';
@@ -800,13 +941,9 @@ async function startServer(): Promise<void> {
     '/api/payments/:orderId',
     asyncRoute(async (req, res) => {
       const orderId = decodeURIComponent(String(req.params.orderId || ''));
-      if (!isOrderAuthorized(req, orderId, TOKEN_SECRET)) {
-        res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
-        return;
-      }
       const order = getOrder(orderId);
-      if (!order) {
-        res.status(404).json({ error: 'Pedido não encontrado.' });
+      if (!order || !isOrderAuthorized(req, order, TOKEN_SECRET)) {
+        res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
         return;
       }
       const refreshed = await refreshOrderPayment(order);
@@ -825,13 +962,9 @@ async function startServer(): Promise<void> {
         return;
       }
       const orderId = decodeURIComponent(String(req.params.orderId || ''));
-      if (!isOrderAuthorized(req, orderId, TOKEN_SECRET)) {
-        res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
-        return;
-      }
       const order = getOrder(orderId);
-      if (!order) {
-        res.status(404).json({ error: 'Pedido não encontrado.' });
+      if (!order || !isOrderAuthorized(req, order, TOKEN_SECRET)) {
+        res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
         return;
       }
       const nextStatus = req.body?.status;
@@ -905,12 +1038,12 @@ async function startServer(): Promise<void> {
 
   app.get('/api/downloads/:orderId', (req, res) => {
     const orderId = decodeURIComponent(String(req.params.orderId || ''));
-    if (!isOrderAuthorized(req, orderId, TOKEN_SECRET)) {
+    const order = getOrder(orderId);
+    if (!order || !isOrderAuthorized(req, order, TOKEN_SECRET)) {
       res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
       return;
     }
-    const order = getOrder(orderId);
-    if (!order || order.status !== 'aprovado') {
+    if (order.status !== 'aprovado') {
       res.status(403).json({ error: 'Download liberado apenas após aprovação do pagamento.' });
       return;
     }
@@ -974,12 +1107,15 @@ async function startServer(): Promise<void> {
     console.log(
       `SONARYVO store em http://${HOST}:${PORT} (pagamento: ${PAYMENT_MODE}, e-mail: ${
         mailer.configured ? 'configurado' : 'desconectado'
-      }, licenças: ${licenseClient.configured ? 'configuradas' : 'desconectadas'})`,
+      }, licenças: ${licenseClient.configured ? 'configuradas' : 'desconectadas'}, links: ${
+        ACCESS_LINK_TTL_DAYS
+      }d, sessão: ${SESSION_TTL_DAYS}d)`,
     );
   });
   server.on('error', (error) => {
     console.error('[http] falha ao subir servidor:', errorMessage(error));
   });
+  startReconciler();
 }
 
 const shutdown = () => {

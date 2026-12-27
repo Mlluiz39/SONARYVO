@@ -27,6 +27,9 @@ interface StoreContextValue {
   updateActiveOrderStatus: (status: PixPaymentStatus) => Promise<void>;
   openOrderPayment: (orderId: string) => void;
   selectOrder: (orderId: string) => void;
+  revokeOrderAccess: (
+    orderId: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   recoverOrders: (
     email: string,
   ) => Promise<{ ok: true; message: string } | { ok: false; error: string }>;
@@ -307,6 +310,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [orders],
   );
 
+  const revokeOrderAccess = useCallback(
+    async (orderId: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+      try {
+        const response = await fetch(
+          `/api/orders/${encodeURIComponent(orderId)}/revoke-access`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+          },
+        );
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as { error?: string };
+          return {
+            ok: false,
+            error: data.error || 'Não foi possível revogar os acessos deste pedido.',
+          };
+        }
+        setOrders((current) => current.filter((order) => order.id !== orderId));
+        if (activeOrderId === orderId) {
+          setActiveOrderId(orders.find((order) => order.id !== orderId)?.id || null);
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Erro de conexão ao revogar os acessos.' };
+      }
+    },
+    [activeOrderId, orders],
+  );
+
   const recoverOrders = useCallback(
     async (
       email: string,
@@ -414,6 +446,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateActiveOrderStatus,
         openOrderPayment,
         selectOrder,
+        revokeOrderAccess,
         recoverOrders,
         signOut,
         downloadRelease,

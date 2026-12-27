@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Download, Loader2, LogOut, RefreshCw } from 'lucide-react';
+import { Check, Copy, Download, Loader2, LogOut, RefreshCw, ShieldOff } from 'lucide-react';
 import { SharedFooter } from '../components/Footer';
 import { SharedHeader } from '../components/Header';
 import { useStore } from '../context/StoreContext';
@@ -114,10 +114,13 @@ export function ClientPortalPage() {
     refreshActiveOrder,
     openOrderPayment,
     selectOrder,
+    revokeOrderAccess,
     showToast,
   } = useStore();
   const [activeSection, setActiveSection] = useState<string>('pedido');
   const [copiedKey, setCopiedKey] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [revoking, setRevoking] = useState(false);
 
   useEffect(() => {
     if (!activeOrder && orders.length > 0) {
@@ -136,6 +139,10 @@ export function ClientPortalPage() {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [activeOrder, refreshActiveOrder]);
+
+  useEffect(() => {
+    setConfirmRevoke(false);
+  }, [activeOrder?.id]);
 
   const handleJump = (sectionId: string) => {
     setActiveSection(sectionId);
@@ -158,6 +165,19 @@ export function ClientPortalPage() {
   const handleRefresh = async () => {
     const updated = await refreshActiveOrder();
     showToast(updated ? 'Status do pedido atualizado.' : 'Não foi possível atualizar o status.');
+  };
+
+  const handleRevokeAccess = async () => {
+    if (!activeOrder) return;
+    setRevoking(true);
+    const result = await revokeOrderAccess(activeOrder.id);
+    setRevoking(false);
+    setConfirmRevoke(false);
+    if (!result.ok) {
+      showToast(result.error);
+      return;
+    }
+    showToast('Acessos revogados. Solicite novos links pelo e-mail da compra.');
   };
 
   if (loadingOrders) {
@@ -243,7 +263,7 @@ export function ClientPortalPage() {
               className="inline-flex items-center gap-1.5 font-label text-[12px] font-medium text-light-on-surface-variant hover:text-light-on-surface border border-light-outline-variant px-3 py-1.5 rounded cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut size={13} aria-hidden="true" />
-              Sair
+              Sair deste navegador
             </button>
           </div>
         </div>
@@ -407,7 +427,47 @@ export function ClientPortalPage() {
                 >
                   Instruções de instalação
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRevoke(true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-light-surface-container-lowest text-light-error rounded font-label text-[14px] font-medium border border-light-error/30 hover:bg-light-error-container transition-colors duration-100 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ShieldOff size={15} aria-hidden="true" />
+                  <span>Revogar acessos</span>
+                </button>
               </div>
+
+              {confirmRevoke && (
+                <div
+                  role="alertdialog"
+                  aria-label="Confirmar revogação de acessos"
+                  className="mt-4 p-4 bg-light-error-container/60 border border-light-error/30 rounded-md flex flex-col gap-3"
+                >
+                  <p className="font-body text-[14px] leading-6 text-light-on-surface">
+                    Isso invalida os links deste pedido e as sessões em outros navegadores. A
+                    licença do aplicativo continua ativa. Para voltar a acessar, você precisará
+                    pedir novos links pelo e-mail da compra.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={revoking}
+                      onClick={() => void handleRevokeAccess()}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-light-error text-light-on-error rounded font-label text-[13px] font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      {revoking && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                      <span>{revoking ? 'Revogando...' : 'Confirmar revogação'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRevoke(false)}
+                      className="px-4 py-2 font-label text-[13px] font-medium text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <p className="font-body text-[13px] leading-5 text-light-on-surface-variant mt-4">
                 O vínculo do aparelho é feito pelo próprio aplicativo. Ao ativar a mesma chave em
@@ -514,6 +574,11 @@ export function ClientPortalPage() {
                   {SUPPORT_EMAIL}
                 </a>
                 .
+              </p>
+              <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                Os links de acesso e a sessão expiram automaticamente. O botão “Sair deste
+                navegador” remove apenas este dispositivo; para invalidar links e outros
+                navegadores, use “Revogar acessos” no pedido.
               </p>
               <div className="max-w-xl bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-5">
                 <RecoveryForm defaultEmail={activeOrder.buyer.email} />

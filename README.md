@@ -73,7 +73,7 @@ flowchart LR
 - **Modo `demo`**: gera Pix simulado, chave `DEMO-...` e não movimenta dinheiro. Serve apenas para desenvolvimento e nunca deve ficar público.
 - **Modo `unavailable`**: checkout desligado. É o padrão de produção quando as credenciais live não estão configuradas.
 
-A loja consulta ativamente o Mercado Pago a cada 30 segundos para pedidos pendentes e pedidos que precisam de licença/e-mail, mesmo sem webhook. O webhook do Mercado Pago, quando configurado com `MERCADO_PAGO_WEBHOOK_SECRET`, é validado por assinatura HMAC.
+A loja consulta ativamente o Mercado Pago a cada 30 segundos para pedidos pendentes e pedidos que precisam de licença/e-mail, mesmo sem webhook. Pedidos aprovados também são reconsultados periodicamente para detectar estornos e contestações e revogar a licença. O webhook do Mercado Pago, quando configurado com `MERCADO_PAGO_WEBHOOK_SECRET`, é validado por assinatura HMAC.
 
 ### Ciclo do pedido
 
@@ -85,7 +85,7 @@ A loja consulta ativamente o Mercado Pago a cada 30 segundos para pedidos penden
 6. O download do APK é liberado apenas para o pedido aprovado.
 7. Se o pagamento for estornado, a licença é revogada no Worker.
 
-Pedidos e sessões possuem tokens HMAC estáveis usando `DOWNLOAD_TOKEN_SECRET`. Os links enviados por e-mail carregam esse token; ao serem abertos, definem um cookie `HttpOnly` para o browser, sem guardar o token em JavaScript.
+Pedidos e sessões usam tokens HMAC com `DOWNLOAD_TOKEN_SECRET`, vinculados a um segredo de acesso por pedido. Os links enviados por e-mail carregam esse token e têm validade limitada; ao serem abertos, definem um cookie `HttpOnly` para o browser, sem guardar o token em JavaScript. O comprador pode revogar os acessos de um pedido na Área do cliente, o que invalida cookies e links antigos.
 
 ### Modo demonstração
 
@@ -155,6 +155,10 @@ Todas as variáveis estão documentadas no [`.env.example`](.env.example). Nenhu
 | `MERCADO_PAGO_ACCESS_TOKEN` | Token privado do Mercado Pago. Obrigatório em `live`. |
 | `MERCADO_PAGO_WEBHOOK_SECRET` | Assinatura do webhook. Recomendado em produção. |
 | `DOWNLOAD_TOKEN_SECRET` | Segredo HMAC para sessão e links de acesso. Obrigatório em `live`; use `openssl rand -hex 32`. |
+| `ACCESS_LINK_TTL_DAYS` | Validade dos links enviados por e-mail (padrão: 7 dias). |
+| `SESSION_TTL_DAYS` | Validade da sessão no navegador (padrão: 30 dias). |
+| `RECONCILE_INTERVAL_SECONDS` | Intervalo de conciliação de pagamentos (padrão: 30 s). |
+| `REFUND_CHECK_INTERVAL_SECONDS` | Intervalo de verificação de estornos em pedidos aprovados (padrão: 60 s). |
 | `LICENSE_SERVER_URL` | URL do Worker de licenças. |
 | `LICENSE_ADMIN_TOKEN` | Token admin do Worker. Obrigatório em `live`. |
 | `SUPPORT_EMAIL` | Endereço de suporte exibido e usado como Reply-To. |
@@ -210,6 +214,7 @@ O servidor valida as credenciais obrigatórias no modo `live` e se recusa a subi
 - Senhas e dados de cartão não passam pela loja: o pagamento é processado pelo Mercado Pago via Pix.
 - A licença é emitida pelo Worker somente depois da aprovação do pagamento; o site não inventa chaves `SNRYV`.
 - O download depende de pagamento aprovado e de sessão/link válidos.
+- Links de acesso expiram e podem ser revogados por pedido; a revogação gira o segredo de acesso daquele pedido e invalida cookies/links antigos.
 - A licença é revogada automaticamente quando o Mercado Pago informa estorno ou contestação.
 - O site registra o pedido em SQLite e não usa `localStorage` para autenticar o comprador.
 

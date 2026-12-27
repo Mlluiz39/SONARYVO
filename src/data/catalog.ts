@@ -175,7 +175,7 @@ export const LEGAL_DOCS: Record<
       },
       {
         heading: '2. Distribuição direta',
-        text: 'O SONARYVO é fornecido diretamente em formato APK assinado, sem intermediação de lojas de aplicativos de terceiros. A chave de licença e o link de acesso ao pedido são enviados ao e-mail informado na compra. O comprador é responsável por manter cópia segura desses dados.',
+        text: 'O SONARYVO é fornecido diretamente em formato APK assinado, sem intermediação de lojas de aplicativos de terceiros. A chave de licença e o link de acesso ao pedido são enviados ao e-mail informado na compra. Os links de acesso têm validade limitada e podem ser revogados pelo comprador na Área do cliente. O comprador é responsável por manter cópia segura desses dados.',
       },
       {
         heading: '3. Uso adequado',

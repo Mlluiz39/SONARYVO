@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,6 +36,7 @@ export interface StoredOrder {
   emailLastError?: string;
   version: string;
   fileSize: string;
+  accessNonce: string;
 }
 
 let database: DatabaseSync | null = null;
@@ -83,6 +85,7 @@ function rowToOrder(row: Record<string, unknown>): StoredOrder {
     ...(row.email_last_error ? { emailLastError: String(row.email_last_error) } : {}),
     version: String(row.version),
     fileSize: String(row.file_size),
+    accessNonce: String(row.access_nonce || ''),
   };
 }
 
@@ -120,12 +123,26 @@ export function initStorage(dataDir: string): void {
       email_next_attempt_at INTEGER,
       email_last_error TEXT,
       version TEXT NOT NULL,
-      file_size TEXT NOT NULL
+      file_size TEXT NOT NULL,
+      access_nonce TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_orders_email ON orders (buyer_email);
     CREATE INDEX IF NOT EXISTS idx_orders_mp ON orders (mp_payment_id);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status);
   `);
+  const columns = database.prepare('PRAGMA table_info(orders)').all() as Array<{
+    name?: string;
+  }>;
+  if (!columns.some((column) => column.name === 'access_nonce')) {
+    database.exec("ALTER TABLE orders ADD COLUMN access_nonce TEXT NOT NULL DEFAULT ''");
+  }
+  const missingNonce = database
+    .prepare("SELECT id FROM orders WHERE access_nonce IS NULL OR access_nonce = ''")
+    .all() as Array<{ id: string }>;
+  const updateNonce = database.prepare('UPDATE orders SET access_nonce = ? WHERE id = ?');
+  for (const row of missingNonce) {
+    updateNonce.run(crypto.randomBytes(16).toString('hex'), row.id);
+  }
 }
 
 export function closeStorage(): void {
@@ -141,13 +158,14 @@ export function upsertOrder(order: StoredOrder): void {
         buyer_name, buyer_email, buyer_cpf_last4, mp_payment_id, mp_status,
         pix_code, qr_code_base64, expires_at, license_id, license_key,
         license_created_at, license_revoked_at, approved_at, email_sent_at,
-        email_attempts, email_next_attempt_at, email_last_error, version, file_size
+        email_attempts, email_next_attempt_at, email_last_error, version, file_size,
+        access_nonce
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
-        ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?
       )
       ON CONFLICT(id) DO UPDATE SET
         created_at = excluded.created_at,
@@ -175,7 +193,8 @@ export function upsertOrder(order: StoredOrder): void {
         email_next_attempt_at = excluded.email_next_attempt_at,
         email_last_error = excluded.email_last_error,
         version = excluded.version,
-        file_size = excluded.file_size`,
+        file_size = excluded.file_size,
+        access_nonce = excluded.access_nonce`,
     )
     .run(
       order.id,
@@ -205,6 +224,7 @@ export function upsertOrder(order: StoredOrder): void {
       order.emailLastError ?? null,
       order.version,
       order.fileSize,
+      order.accessNonce,
     );
 }
 
@@ -251,6 +271,15 @@ export function getPendingLiveOrders(limit = 50): StoredOrder[] {
       "SELECT * FROM orders WHERE mode = 'live' AND status = 'pendente' ORDER BY created_at ASC LIMIT ?",
     )
     .all(limit) as Record<string, unknown>[];
+  return rows.map(rowToOrder);
+}
+
+export function getApprovedLiveOrders(limit = 50): StoredOrder[] {
+  const rows = db()
+    .prepare(
+      "SELECT * FROM orders WHERE mode = 'live' AND status = 'aprovado' ORDER BY updated_at DESC LIMIT ?",
+    )
+    .all(limit) as Array<Record<string, unknown>>;
   return rows.map(rowToOrder);
 }
 

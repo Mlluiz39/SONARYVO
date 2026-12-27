@@ -1,9 +1,21 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
+import type { StoredOrder } from './storage';
 
 const SESSION_COOKIE = 'sonaryvo_orders';
-const SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_ORDERS_IN_SESSION = 50;
+
+export interface SessionOrder {
+  id: string;
+  nonce: string;
+}
+
+export interface OrderSession {
+  expiresAt: number;
+  orders: SessionOrder[];
+}
+
+export type OrderTokenCheck = 'ok' | 'expired' | 'invalid';
 
 function hmac(secret: string, value: string): string {
   return crypto.createHmac('sha256', secret).update(value).digest('base64url');
@@ -33,46 +45,91 @@ function parseCookies(header: string | undefined): Record<string, string> {
   return cookies;
 }
 
-export function createOrderToken(secret: string, orderId: string): string {
-  return hmac(secret, `order:${orderId}`);
+export function createOrderToken(
+  secret: string,
+  orderId: string,
+  nonce: string,
+  expiresAt: number,
+): string {
+  const signature = hmac(secret, `order:${orderId}:${nonce}:${expiresAt}`);
+  return `v1.${expiresAt}.${signature}`;
 }
 
-export function verifyOrderToken(secret: string, orderId: string, token: string): boolean {
-  if (!token) return false;
-  return safeEqual(createOrderToken(secret, orderId), token);
+export function verifyOrderToken(
+  secret: string,
+  orderId: string,
+  nonce: string,
+  token: string,
+  now = Date.now(),
+): OrderTokenCheck {
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return 'invalid';
+  const expiresAt = Number(parts[1]);
+  if (!Number.isFinite(expiresAt)) return 'invalid';
+  const expected = hmac(secret, `order:${orderId}:${nonce}:${expiresAt}`);
+  if (!safeEqual(expected, parts[2])) return 'invalid';
+  if (expiresAt <= now) return 'expired';
+  return 'ok';
 }
 
-export function readOrderSession(req: Request, secret: string): string[] {
+export function readOrderSession(req: Request, secret: string): OrderSession | null {
   const raw = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-  if (!raw) return [];
+  if (!raw) return null;
 
   const separator = raw.lastIndexOf('.');
-  if (separator <= 0) return [];
+  if (separator <= 0) return null;
 
   const payload = raw.slice(0, separator);
   const signature = raw.slice(separator + 1);
-  if (!safeEqual(hmac(secret, `session:${payload}`), signature)) return [];
+  if (!safeEqual(hmac(secret, `session:${payload}`), signature)) return null;
 
   try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      v?: unknown;
+      exp?: unknown;
+      orders?: unknown;
+    };
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp) ||
+      parsed.exp <= Date.now() ||
+      !Array.isArray(parsed.orders)
+    ) {
+      return null;
+    }
+    const orders = parsed.orders
+      .filter(
+        (entry): entry is SessionOrder =>
+          Boolean(entry) &&
+          typeof entry === 'object' &&
+          typeof (entry as SessionOrder).id === 'string' &&
+          typeof (entry as SessionOrder).nonce === 'string',
+      )
       .slice(0, MAX_ORDERS_IN_SESSION);
+    return { expiresAt: parsed.exp, orders };
   } catch {
-    return [];
+    return null;
   }
 }
 
-function writeOrderSession(res: Response, ids: string[], secret: string, secure: boolean): void {
-  const payload = Buffer.from(JSON.stringify(ids), 'utf8').toString('base64url');
+function writeOrderSession(
+  res: Response,
+  session: OrderSession,
+  secret: string,
+  secure: boolean,
+): void {
+  const payload = Buffer.from(
+    JSON.stringify({ v: 1, exp: session.expiresAt, orders: session.orders }),
+    'utf8',
+  ).toString('base64url');
   const value = `${payload}.${hmac(secret, `session:${payload}`)}`;
   res.cookie(SESSION_COOKIE, value, {
     httpOnly: true,
     sameSite: 'lax',
     secure,
     path: '/',
-    maxAge: SESSION_MAX_AGE_MS,
+    maxAge: Math.max(0, session.expiresAt - Date.now()),
   });
 }
 
@@ -80,15 +137,40 @@ export function appendOrderToSession(
   req: Request,
   res: Response,
   orderId: string,
+  nonce: string,
+  secret: string,
+  secure: boolean,
+  sessionTtlMs: number,
+): void {
+  const current = readOrderSession(req, secret);
+  const rest = (current?.orders || []).filter((entry) => entry.id !== orderId);
+  const orders = [{ id: orderId, nonce }, ...rest].slice(0, MAX_ORDERS_IN_SESSION);
+  writeOrderSession(
+    res,
+    { orders, expiresAt: Date.now() + sessionTtlMs },
+    secret,
+    secure,
+  );
+}
+
+export function removeOrderFromSession(
+  req: Request,
+  res: Response,
+  orderId: string,
   secret: string,
   secure: boolean,
 ): void {
   const current = readOrderSession(req, secret);
-  const next = [orderId, ...current.filter((id) => id !== orderId)].slice(
-    0,
-    MAX_ORDERS_IN_SESSION,
-  );
-  writeOrderSession(res, next, secret, secure);
+  if (!current) {
+    clearOrderSession(res, secure);
+    return;
+  }
+  const orders = current.orders.filter((entry) => entry.id !== orderId);
+  if (orders.length === 0) {
+    clearOrderSession(res, secure);
+    return;
+  }
+  writeOrderSession(res, { orders, expiresAt: current.expiresAt }, secret, secure);
 }
 
 export function clearOrderSession(res: Response, secure: boolean): void {
@@ -100,17 +182,13 @@ export function clearOrderSession(res: Response, secure: boolean): void {
   });
 }
 
-function bearerToken(req: Request): string {
-  const authorization = req.headers.authorization;
-  if (typeof authorization === 'string' && authorization.startsWith('Bearer ')) {
-    return authorization.slice(7).trim();
-  }
-  const custom = req.headers['x-order-token'];
-  return typeof custom === 'string' ? custom.trim() : '';
-}
-
-export function isOrderAuthorized(req: Request, orderId: string, secret: string): boolean {
-  if (readOrderSession(req, secret).includes(orderId)) return true;
-  const token = bearerToken(req);
-  return token.length > 0 && verifyOrderToken(secret, orderId, token);
+export function isOrderAuthorized(
+  req: Request,
+  order: StoredOrder,
+  secret: string,
+): boolean {
+  const session = readOrderSession(req, secret);
+  if (!session) return false;
+  const entry = session.orders.find((candidate) => candidate.id === order.id);
+  return Boolean(entry && entry.nonce === order.accessNonce);
 }
