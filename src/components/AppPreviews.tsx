@@ -14,7 +14,7 @@ import {
   SkipForward,
   Sliders,
 } from 'lucide-react';
-import { DEMO_TRACKS } from '../data/catalog';
+import { DEMO_TRACKS, PRODUCT_VERSION } from '../data/catalog';
 
 function formatTime(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -195,7 +195,7 @@ export function HeroPlayerPreview() {
       </div>
 
       <figcaption className="mt-2.5 font-mono text-[12px] leading-[18px] text-light-on-surface-variant">
-        Prévia interativa do player Cobalt Hi-Fi — APK v0.4.0.
+        Prévia interativa do player Cobalt Hi-Fi — APK {PRODUCT_VERSION}.
       </figcaption>
     </figure>
   );

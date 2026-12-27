@@ -14,12 +14,13 @@ function formatCpf(raw: string): string {
 
 export function CheckoutPage() {
   const { navigate, createOrder, openLegalDoc, activeOrder, paymentMode } = useStore();
-  const [name, setName] = useState(activeOrder.buyer.name || '');
-  const [email, setEmail] = useState(activeOrder.buyer.email || '');
+  const [name, setName] = useState(activeOrder?.buyer.name || '');
+  const [email, setEmail] = useState(activeOrder?.buyer.email || '');
   const [cpf, setCpf] = useState('');
   const [accepted, setAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const paymentUnavailable = paymentMode === 'loading' || paymentMode === 'unavailable';
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -133,7 +134,7 @@ export function CheckoutPage() {
                   id="checkout-email-hint"
                   className="font-body text-[13px] leading-5 text-light-on-surface-variant"
                 >
-                  A chave de licença e o acesso à Área do Cliente serão enviados para este e-mail.
+                  A chave de licença e o link de download serão enviados para este e-mail.
                 </span>
               </label>
 
@@ -214,16 +215,27 @@ export function CheckoutPage() {
               <div className="pt-2 flex flex-col gap-2">
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || paymentUnavailable}
                   className="w-full inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-light-primary text-light-on-primary rounded font-label text-[14px] font-medium border border-light-primary hover:bg-light-primary-container disabled:opacity-70 transition-colors duration-100 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {submitting && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
-                  <span>{submitting ? 'Gerando cobrança Pix...' : 'Gerar Pix'}</span>
+                  <span>
+                    {paymentMode === 'unavailable'
+                      ? 'Pagamento indisponível'
+                      : paymentMode === 'loading'
+                        ? 'Verificando pagamento...'
+                        : submitting
+                          ? 'Gerando cobrança Pix...'
+                          : 'Gerar Pix'}
+                  </span>
                 </button>
                 <p className="font-mono text-[12px] leading-[18px] text-light-on-surface-variant text-center">
-                  {paymentMode === 'live'
-                    ? 'Pagamento processado diretamente pelo Mercado Pago.'
-                    : 'Modo demonstração ativo: configure MERCADO_PAGO_ACCESS_TOKEN no servidor para cobranças reais.'}
+                  {paymentMode === 'live' && 'Pagamento processado diretamente pelo Mercado Pago.'}
+                  {paymentMode === 'demo' &&
+                    'Modo demonstração ativo: esta cobrança não movimenta dinheiro real.'}
+                  {paymentMode === 'unavailable' &&
+                    'Pagamento Pix temporariamente indisponível. Tente novamente mais tarde.'}
+                  {paymentMode === 'loading' && 'Verificando disponibilidade do pagamento...'}
                 </p>
               </div>
             </form>

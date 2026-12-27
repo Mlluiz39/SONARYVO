@@ -1,10 +1,10 @@
-import type { DemoTrack, LegalDocKey, LinkedDevice, OrderRecord, ReleaseEntry } from '../types/app';
+import type { DemoTrack, LegalDocKey, ReleaseEntry } from '../types/app';
 
 export const PRODUCT_PRICE_BRL = 39.9;
-export const PRODUCT_VERSION = 'v0.4.0';
-export const PRODUCT_SIZE = '42,8 MB';
+export const PRODUCT_VERSION = 'v0.5.2';
+export const PRODUCT_SIZE = '18,3 MB';
 export const PRODUCT_ARCH = 'arm64-v8a';
-export const SUPPORT_EMAIL = 'suporte@mlapps.com.br';
+export const SUPPORT_EMAIL = 'mlluizdevtech@gmail.com';
 
 export function formatBRL(value: number): string {
   return value.toLocaleString('pt-BR', {
@@ -52,8 +52,8 @@ export const DEMO_TRACKS: DemoTrack[] = [
 export const TECHNICAL_SPECS = [
   { label: 'Plataforma', value: 'Android (ABI arm64-v8a)', mono: true },
   { label: 'Versão mínima do Android', value: 'Android 7.0 (API 24) · Target API 35', mono: true },
-  { label: 'Versão atual do aplicativo', value: 'v0.4.0 (release assinado)', mono: true },
-  { label: 'Tamanho do APK', value: '42,8 MB', mono: true },
+  { label: 'Versão atual do aplicativo', value: 'v0.5.2 (release assinado)', mono: true },
+  { label: 'Tamanho do APK', value: '18,3 MB', mono: true },
   { label: 'Formatos de áudio suportados', value: 'MP3, FLAC, AAC, OGG, WAV', mono: true },
   {
     label: 'Recursos disponíveis',
@@ -70,83 +70,22 @@ export const TECHNICAL_SPECS = [
 
 export const RELEASE_HISTORY: ReleaseEntry[] = [
   {
-    version: 'v0.4.0',
+    version: 'v0.5.2',
     date: '27/12/2026',
     isoDate: '2026-12-27',
-    size: '42,8 MB',
-    apkFilename: 'sonaryvo-v0.4.0-arm64.apk',
+    size: '18,3 MB',
+    apkFilename: 'SONARYVO-0.5.2.apk',
     compatibility: 'Compatibilidade: Android 7.0+ (API 24–35) · ABI arm64-v8a',
-    sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    sha256: '099f06d3568b74f8ca31b8e7ff01c752458fe68f6a35ad01e19b9ba32638283b',
     isCurrent: true,
     added: [
-      'Seleção persistente de pasta de reprodução via Storage Access Framework (SAF), com suporte a cartão SD.',
-      'Sistema de licenciamento individual com ativação e verificação periódica vinculada ao Android Keystore.',
+      'Nova identidade SONARYVO, pacote com.sonaryvo.app e assinatura própria de release.',
+      'Tema claro/escuro e novo layout Cobalt Hi-Fi com fontes incorporadas e navegação inferior.',
     ],
     improved: [
-      'Extração de capas embutidas sob demanda na aba Biblioteca sem bloquear a rolagem da lista.',
-      'Ajustes de contraste e espaçamento no layout Cobalt Hi-Fi.',
+      'Licenciamento individual com ativação e verificação periódica ligadas ao Android Keystore.',
+      'Streaming com cache de URLs, pré-carregamento paralelo e preload da próxima faixa.',
     ],
-    fixed: [
-      'Corrigido tratamento de foco de áudio ao desconectar fones Bluetooth durante chamadas recebidas.',
-    ],
-  },
-  {
-    version: 'v0.3.2',
-    date: '10/12/2026',
-    isoDate: '2026-12-10',
-    size: '41,9 MB',
-    apkFilename: 'sonaryvo-v0.3.2-arm64.apk',
-    compatibility: 'Compatibilidade: Android 7.0+ (API 24–35) · ABI arm64-v8a',
-    sha256: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
-    improved: [
-      'Pré-carregamento paralelo das próximas faixas da fila para reduzir latência entre trocas manuais.',
-      'Inclusão de timer de pausa automática (5, 15, 30, 45 e 60 minutos) no painel do player.',
-    ],
-    fixed: [
-      'Resolvido travamento ao alternar rapidamente entre faixas locais no MediaStore.',
-    ],
-  },
-  {
-    version: 'v0.3.0',
-    date: '22/11/2026',
-    isoDate: '2026-11-22',
-    size: '40,4 MB',
-    apkFilename: 'sonaryvo-v0.3.0-arm64.apk',
-    compatibility: 'Compatibilidade: Android 7.0+ (API 24–34) · ABI arm64-v8a',
-    sha256: '2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae',
-    added: [
-      'Serviço dedicado de reprodução em segundo plano com MediaSession e controles na tela de bloqueio.',
-      'Controle de velocidade de reprodução entre 0.5x e 2.0x.',
-    ],
-  },
-];
-
-export const INITIAL_ORDER: OrderRecord = {
-  id: '#SN-2026-08419',
-  date: '27/12/2026',
-  method: 'Pix · Mercado Pago',
-  amount: PRODUCT_PRICE_BRL,
-  status: 'aprovado',
-  licenseKey: 'SNRV-8F42-9C10-3E7B-04D1',
-  version: PRODUCT_VERSION,
-  fileSize: PRODUCT_SIZE,
-  buyer: {
-    name: 'Mariana Ferreira',
-    email: 'mariana.ferreira@dominio.com.br',
-    cpf: '',
-  },
-  pixCode:
-    '00020126580014br.gov.bcb.pix0136mlapps-sonaryvo-pix-placeholder-0000520400005303986540539.905802BR5915ML APPS DIGITAL6009SAO PAULO62190515SN202608419PIX6304A1B2',
-  expiresAt: Date.now() + 14 * 60 * 1000 + 58 * 1000,
-};
-
-export const INITIAL_DEVICES: LinkedDevice[] = [
-  {
-    id: 'dev-pixel-7',
-    name: 'Google Pixel 7',
-    os: 'Android 14',
-    abi: 'arm64-v8a',
-    lastCheck: '27/12/2026 09:14',
   },
 ];
 
@@ -157,7 +96,7 @@ export const INSTALL_STEPS = [
     bodyPrefix: 'Após a confirmação do Pix ou na sua ',
     linkLabel: 'Área do cliente',
     bodyMiddle: ', faça o download do arquivo ',
-    code: 'sonaryvo-v0.4.0-arm64.apk',
+    code: 'SONARYVO-0.5.2.apk',
     bodySuffix: ' diretamente no navegador do aparelho Android.',
   },
   {
@@ -177,7 +116,7 @@ export const INSTALL_STEPS = [
     step: 'Passo 04',
     title: 'Ativar a chave de licença',
     bodyPrefix: 'Informe a chave no formato ',
-    code: 'SNRV-XXXX-XXXX-XXXX-XXXX',
+    code: 'SNRYV-XXXX-XXXX-XXXX-XXXX',
     bodySuffix:
       '. A licença é ativada com conexão à internet e verificada periodicamente pelo aplicativo.',
   },
@@ -210,15 +149,19 @@ export const LEGAL_DOCS: Record<
     sections: [
       {
         heading: '1. Objeto',
-        text: 'Estes termos regem a utilização do portal de distribuição digital ML Apps e do aplicativo SONARYVO para dispositivos Android (arquitetura arm64-v8a).',
+        text: `Estes termos regem a utilização do portal de distribuição digital operado pela ML Apps (Marcelo Luiz Pereira de Souza) e do aplicativo SONARYVO para dispositivos Android (arquitetura arm64-v8a). Contato: ${SUPPORT_EMAIL}.`,
       },
       {
         heading: '2. Distribuição direta',
-        text: 'O SONARYVO é fornecido diretamente em formato APK assinado, sem intermediação de lojas de aplicativos de terceiros. O comprador é responsável por manter cópia segura de suas credenciais de acesso à Área do cliente.',
+        text: 'O SONARYVO é fornecido diretamente em formato APK assinado, sem intermediação de lojas de aplicativos de terceiros. A chave de licença e o link de acesso ao pedido são enviados ao e-mail informado na compra. O comprador é responsável por manter cópia segura desses dados.',
       },
       {
         heading: '3. Uso adequado',
-        text: 'O software destina-se à reprodução de arquivos de áudio legitimamente obtidos e armazenados pelo usuário. É vedada a redistribuição não autorizada do pacote APK ou da chave de licença vinculada.',
+        text: 'O software destina-se à reprodução de arquivos de áudio legitimamente obtidos e armazenados pelo usuário. É vedada a redistribuição não autorizada do pacote APK, do link de download ou da chave de licença vinculada.',
+      },
+      {
+        heading: '4. Atendimento',
+        text: `Dúvidas, problemas de instalação, troca de aparelho e pedidos de reembolso podem ser encaminhados para ${SUPPORT_EMAIL}, informando o número do pedido.`,
       },
     ],
   },
@@ -228,7 +171,7 @@ export const LEGAL_DOCS: Record<
     sections: [
       {
         heading: '1. Dados coletados no pedido',
-        text: 'Durante a aquisição via Pix, são coletados apenas nome completo, e-mail para entrega da licença e, quando exigido pelo processamento financeiro, CPF para validação antifraude.',
+        text: `Durante a aquisição via Pix, são coletados nome completo, e-mail para entrega da licença e, quando informado, CPF para validação antifraude junto ao Mercado Pago. O pedido, a chave de licença e o histórico de compras ficam armazenados no servidor da loja. O contato do responsável pelo tratamento de dados é ${SUPPORT_EMAIL}.`,
       },
       {
         heading: '2. Funcionamento local do aplicativo',
@@ -236,7 +179,15 @@ export const LEGAL_DOCS: Record<
       },
       {
         heading: '3. Checagem de licença',
-        text: 'Para validação de uso individual, o aplicativo realiza verificações periódicas do identificador da licença vinculada ao Android Keystore.',
+        text: 'Para validação de uso individual, o aplicativo realiza verificações periódicas do identificador da licença vinculada ao Android Keystore no Worker de licenças da SONARYVO, hospedado na Cloudflare.',
+      },
+      {
+        heading: '4. Compartilhamento e retenção',
+        text: 'Os dados do pedido são compartilhados apenas com quem é necessário para a compra e a entrega: Mercado Pago (processamento do Pix), Google/Gmail (envio da licença e dos links de acesso), Cloudflare (emissão e validação de licenças) e o provedor da VPS que hospeda a loja. O CPF não é mantido por extenso no banco da loja; apenas os quatro últimos dígitos ficam no pedido. Os dados são mantidos enquanto necessários para executar o contrato, cumprir obrigações legais e exercer direitos.',
+      },
+      {
+        heading: '5. Direitos do titular',
+        text: `Nos termos da LGPD, o titular pode solicitar confirmação, acesso, correção, eliminação ou portabilidade dos dados, além de informações sobre o compartilhamento. Envie a solicitação para ${SUPPORT_EMAIL}.`,
       },
     ],
   },
@@ -250,11 +201,11 @@ export const LEGAL_DOCS: Record<
       },
       {
         heading: '2. Procedimento',
-        text: 'Para solicitar o reembolso, envie um e-mail para suporte@mlapps.com.br informando o número do pedido (ex.: #SN-2026-08419) e o e-mail utilizado na compra.',
+        text: `Para solicitar o reembolso, envie um e-mail para ${SUPPORT_EMAIL} informando o número do pedido (ex.: SN-2026-XXXXXXXX) e o e-mail utilizado na compra.`,
       },
       {
         heading: '3. Estorno e revogação',
-        text: 'Após a confirmação do estorno via Pix pelo Mercado Pago, a chave de licença associada ao pedido é desativada automaticamente.',
+        text: 'Após a confirmação do estorno pelo Mercado Pago, a chave de licença associada ao pedido é desativada no servidor de licenças. O comprador deve desinstalar o aplicativo e apagar os arquivos baixados quando o reembolso for concluído.',
       },
     ],
   },
@@ -268,7 +219,7 @@ export const LEGAL_DOCS: Record<
       },
       {
         heading: '2. Troca de aparelho',
-        text: 'O usuário pode desvincular o aparelho atual na Área do cliente a qualquer momento ou ativar a chave em um novo dispositivo, encerrando automaticamente a sessão anterior na próxima checagem online.',
+        text: 'A chave pode ser ativada em um novo aparelho Android; a partir da próxima checagem online, a sessão anterior é encerrada automaticamente. O vínculo é feito pelo próprio aplicativo, no momento da ativação com conexão à internet.',
       },
       {
         heading: '3. Verificação da licença',

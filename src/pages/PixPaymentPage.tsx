@@ -22,38 +22,44 @@ function formatCountdown(secondsLeft: number): string {
 export function PixPaymentPage() {
   const {
     activeOrder,
+    loadingOrders,
     paymentMode,
     navigate,
     refreshActiveOrder,
     updateActiveOrderStatus,
     showToast,
   } = useStore();
-  const [selectedState, setSelectedState] = useState<PixPaymentStatus>(activeOrder.status);
+  const [selectedState, setSelectedState] = useState<PixPaymentStatus>(
+    activeOrder?.status || 'pendente',
+  );
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(() =>
-    Math.max(0, Math.floor((activeOrder.expiresAt - Date.now()) / 1000))
+    Math.max(0, Math.floor(((activeOrder?.expiresAt || Date.now()) - Date.now()) / 1000)),
   );
 
   useEffect(() => {
-    setSelectedState(activeOrder.status);
-  }, [activeOrder.status]);
+    if (activeOrder) setSelectedState(activeOrder.status);
+  }, [activeOrder?.status]);
 
   useEffect(() => {
-    if (selectedState !== 'pendente') return;
+    if (!activeOrder || selectedState !== 'pendente') return;
     const interval = window.setInterval(() => {
-      const remaining = Math.max(0, Math.floor((activeOrder.expiresAt - Date.now()) / 1000));
+      const remaining = Math.max(
+        0,
+        Math.floor((activeOrder.expiresAt - Date.now()) / 1000),
+      );
       setSecondsLeft(remaining);
       if (remaining === 0) {
         setSelectedState('expirado');
       }
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [selectedState, activeOrder.expiresAt]);
+  }, [selectedState, activeOrder?.expiresAt]);
 
   // Automatic status polling while payment is pending
   useEffect(() => {
-    if (selectedState !== 'pendente') return;
+    if (!activeOrder || selectedState !== 'pendente') return;
     const poller = window.setInterval(async () => {
       const updated = await refreshActiveOrder();
       if (updated && updated.status === 'aprovado') {
@@ -91,7 +97,7 @@ export function PixPaymentPage() {
 
   const handleCopyPix = async () => {
     try {
-      await navigator.clipboard.writeText(activeOrder.pixCode);
+      await navigator.clipboard.writeText(activeOrder?.pixCode || '');
     } catch {
       // Fallback ignored in restricted clipboard environments
     }
@@ -102,9 +108,47 @@ export function PixPaymentPage() {
 
   const isDemoMode = paymentMode === 'demo';
   const qrImageSrc =
-    activeOrder.qrCodeBase64 && /^[A-Za-z0-9+/=]+$/.test(activeOrder.qrCodeBase64)
+    activeOrder?.qrCodeBase64 && /^[A-Za-z0-9+/=]+$/.test(activeOrder.qrCodeBase64)
       ? `data:image/png;base64,${activeOrder.qrCodeBase64}`
       : null;
+
+  if (loadingOrders) {
+    return (
+      <div className="min-h-screen flex flex-col bg-light-surface text-light-on-surface">
+        <FocusedHeader showBrand rightText="Carregando pedido" />
+        <main className="flex-1 flex items-center justify-center px-4 py-16">
+          <p className="font-body text-[15px] text-light-on-surface-variant">
+            Carregando seu pedido...
+          </p>
+        </main>
+      </div>
+    );
+  }
+
+  if (!activeOrder) {
+    return (
+      <div className="min-h-screen flex flex-col bg-light-surface text-light-on-surface">
+        <FocusedHeader showBrand rightText="Pedido não encontrado" />
+        <main className="flex-1 flex items-center justify-center px-4 py-16">
+          <div className="max-w-md bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-6 text-center">
+            <h1 className="font-headline text-[24px] leading-[30px] font-medium text-light-on-surface">
+              Nenhum pedido selecionado
+            </h1>
+            <p className="font-body text-[14px] leading-6 text-light-on-surface-variant mt-2">
+              Gere uma nova cobrança ou abra os links enviados para o seu e-mail.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('checkout')}
+              className="mt-5 inline-flex items-center justify-center px-5 py-2.5 bg-light-primary text-light-on-primary rounded font-label text-[14px] font-medium cursor-pointer"
+            >
+              Ir para o checkout
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-light-surface text-light-on-surface">
@@ -299,7 +343,8 @@ export function PixPaymentPage() {
 
                 <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
                   Após o pagamento no aplicativo do seu banco, a validação ocorre automaticamente
-                  via webhook do Mercado Pago. Esta tela consulta o status a cada poucos segundos.
+                  pelo Mercado Pago. Esta tela consulta o status a cada poucos segundos e você
+                  também receberá a licença por e-mail.
                 </p>
               </div>
             </div>

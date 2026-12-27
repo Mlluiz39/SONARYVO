@@ -1,96 +1,191 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import dotenv from 'dotenv';
-import express, { type Request, type Response } from 'express';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { createLicenseClient } from './server/licensing';
+import { createMailerFromEnv } from './server/mailer';
+import {
+  appendOrderToSession,
+  clearOrderSession,
+  createOrderToken,
+  isOrderAuthorized,
+  readOrderSession,
+  verifyOrderToken,
+} from './server/session';
+import {
+  type PaymentMode,
+  type StoredOrder,
+  closeStorage,
+  deleteOrder,
+  getApprovedOrdersNeedingWork,
+  getCancelledOrdersWithActiveLicense,
+  getOrder,
+  getOrderByPaymentId,
+  getOrdersByEmail,
+  getOrdersByIds,
+  getPendingLiveOrders,
+  initStorage,
+  upsertOrder,
+} from './server/storage';
+import type { OrderRecord, PixPaymentStatus } from './src/types/app';
 
 dotenv.config();
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
+const ROOT_DIR = process.cwd();
+const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = (process.env.HOST || '127.0.0.1').trim();
+
 const PRODUCT_PRICE_BRL = 39.9;
-const PRODUCT_VERSION = 'v0.4.0';
-const PRODUCT_SIZE = '42,8 MB';
-const PRODUCT_APK_FILENAME = 'sonaryvo-v0.4.0-arm64.apk';
+const PRODUCT_VERSION = 'v0.5.2';
+const APK_FILENAME = 'SONARYVO-0.5.2.apk';
+const APK_PATH = path.resolve(
+  ROOT_DIR,
+  (process.env.APK_PATH || path.join('release', APK_FILENAME)).trim(),
+);
+const PRODUCT_APK_SIZE = (() => {
+  try {
+    return fs.statSync(APK_PATH).size;
+  } catch {
+    return 0;
+  }
+})();
+const PRODUCT_SIZE =
+  PRODUCT_APK_SIZE > 0
+    ? `${(PRODUCT_APK_SIZE / 1_000_000).toFixed(1).replace('.', ',')} MB`
+    : '18,3 MB';
+const SUPPORT_EMAIL = (process.env.SUPPORT_EMAIL || 'mlluizdevtech@gmail.com').trim();
 
-const MERCADO_PAGO_ACCESS_TOKEN = (process.env.MERCADO_PAGO_ACCESS_TOKEN || '').trim();
+const MERCADO_PAGO_TOKEN = (process.env.MERCADO_PAGO_ACCESS_TOKEN || '').trim();
 const MERCADO_PAGO_WEBHOOK_SECRET = (process.env.MERCADO_PAGO_WEBHOOK_SECRET || '').trim();
-const TOKEN_SECRET =
-  (process.env.DOWNLOAD_TOKEN_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
-const IS_LIVE_MODE = MERCADO_PAGO_ACCESS_TOKEN.length > 0;
+const MERCADO_PAGO_API_BASE = (
+  process.env.MERCADO_PAGO_API_BASE || 'https://api.mercadopago.com'
+)
+  .trim()
+  .replace(/\/+$/, '');
 
-type PixPaymentStatus = 'pendente' | 'aprovado' | 'expirado' | 'cancelado';
-
-interface StoredOrder {
-  id: string;
-  mpPaymentId?: string;
-  date: string;
-  method: string;
-  amount: number;
-  status: PixPaymentStatus;
-  licenseKey: string;
-  version: string;
-  fileSize: string;
-  buyer: {
-    name: string;
-    email: string;
-    cpfLast4?: string;
-  };
-  pixCode: string;
-  qrCodeBase64?: string;
-  expiresAt: number;
-  mode: 'live' | 'demo';
+function resolvePaymentMode(): PaymentMode {
+  const configured = (process.env.PAYMENT_MODE || '').trim().toLowerCase();
+  if (configured) {
+    if (configured === 'live' || configured === 'demo' || configured === 'unavailable') {
+      return configured;
+    }
+    throw new Error(`PAYMENT_MODE inválido: "${configured}". Use live, demo ou unavailable.`);
+  }
+  if (MERCADO_PAGO_TOKEN) return 'live';
+  return IS_PROD ? 'unavailable' : 'demo';
 }
 
-const orders = new Map<string, StoredOrder>();
+const PAYMENT_MODE = resolvePaymentMode();
+const IS_LIVE = PAYMENT_MODE === 'live';
 
-function generateLicenseKey(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789';
-  const seg = () =>
-    Array.from({ length: 4 }, () => chars[crypto.randomInt(0, chars.length)]).join('');
-  return `SNRV-${seg()}-${seg()}-${seg()}-${seg()}`;
+let TOKEN_SECRET = (process.env.DOWNLOAD_TOKEN_SECRET || '').trim();
+if (!TOKEN_SECRET) {
+  if (IS_PROD && IS_LIVE) {
+    throw new Error('DOWNLOAD_TOKEN_SECRET é obrigatório em produção.');
+  }
+  TOKEN_SECRET = crypto.randomBytes(32).toString('hex');
+  console.warn(
+    '[config] DOWNLOAD_TOKEN_SECRET ausente; usando segredo temporário (links caem ao reiniciar).',
+  );
+}
+
+const APP_URL = (() => {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (IS_LIVE) {
+    throw new Error('APP_URL é obrigatório para pagamentos reais.');
+  }
+  return `http://localhost:${PORT}`;
+})();
+
+const LICENSE_SERVER_URL = (
+  process.env.LICENSE_SERVER_URL || 'https://sonaryvo-licenses.mlluizdevtech.workers.dev'
+).trim();
+const LICENSE_ADMIN_TOKEN = (process.env.LICENSE_ADMIN_TOKEN || '').trim();
+const licenseClient = createLicenseClient(LICENSE_SERVER_URL, LICENSE_ADMIN_TOKEN);
+const mailer = createMailerFromEnv();
+
+if (IS_LIVE) {
+  if (!MERCADO_PAGO_TOKEN) {
+    throw new Error('MERCADO_PAGO_ACCESS_TOKEN é obrigatório no modo live.');
+  }
+  if (IS_PROD && !APP_URL.startsWith('https://')) {
+    throw new Error('APP_URL precisa usar https:// no modo live em produção.');
+  }
+  if (!licenseClient.configured) {
+    throw new Error('LICENSE_ADMIN_TOKEN e LICENSE_SERVER_URL são obrigatórios no modo live.');
+  }
+  if (!mailer.configured) {
+    throw new Error('SMTP_USER/SMTP_PASS são obrigatórios para enviar licenças no modo live.');
+  }
+  if (IS_PROD && process.env.MAIL_TRANSPORT === 'json') {
+    throw new Error('MAIL_TRANSPORT=json não é permitido em produção.');
+  }
+  if (!MERCADO_PAGO_WEBHOOK_SECRET) {
+    console.warn(
+      '[config] MERCADO_PAGO_WEBHOOK_SECRET ausente; a entrega usará consulta ativa ao Mercado Pago.',
+    );
+  }
+}
+
+const DATA_DIR = path.resolve(ROOT_DIR, (process.env.DATA_DIR || 'data').trim());
+initStorage(DATA_DIR);
+
+const CPF_DIGITS = (raw: unknown): string =>
+  typeof raw === 'string' ? raw.replace(/\D/g, '').slice(0, 11) : '';
+
+function isValidCpf(digits: string): boolean {
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) return false;
+  let sum = 0;
+  for (let index = 0; index < 9; index += 1) {
+    sum += Number(digits[index]) * (10 - index);
+  }
+  let check = (sum * 10) % 11;
+  if (check === 10) check = 0;
+  if (check !== Number(digits[9])) return false;
+  sum = 0;
+  for (let index = 0; index < 10; index += 1) {
+    sum += Number(digits[index]) * (11 - index);
+  }
+  check = (sum * 10) % 11;
+  if (check === 10) check = 0;
+  return check === Number(digits[10]);
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 160;
+}
+
+function formatDateBR(timestamp = Date.now()): string {
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(new Date(timestamp));
 }
 
 function generateOrderId(): string {
-  const num = crypto.randomInt(10000, 99999);
-  return `#SN-2026-${num}`;
+  const year = new Date().getFullYear();
+  const suffix = crypto.randomBytes(4).toString('hex').toUpperCase();
+  return `SN-${year}-${suffix}`;
 }
 
-function formatTodayBR(): string {
-  const now = new Date();
-  const d = String(now.getDate()).padStart(2, '0');
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const y = now.getFullYear();
-  return `${d}/${m}/${y}`;
+const DEMO_LICENSE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789';
+
+function generateDemoLicenseKey(): string {
+  const segment = () =>
+    Array.from(
+      { length: 4 },
+      () => DEMO_LICENSE_ALPHABET[crypto.randomInt(0, DEMO_LICENSE_ALPHABET.length)],
+    ).join('');
+  return `DEMO-${segment()}-${segment()}-${segment()}-${segment()}`;
 }
 
-function signOrderToken(orderId: string): string {
-  return crypto.createHmac('sha256', TOKEN_SECRET).update(orderId).digest('hex');
-}
-
-function verifyOrderToken(orderId: string, provided: string): boolean {
-  if (!provided) return false;
-  const expected = signOrderToken(orderId);
-  const a = Buffer.from(expected, 'utf8');
-  const b = Buffer.from(provided, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
-
-function extractBearerToken(req: Request): string {
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
-  }
-  const custom = req.headers['x-order-token'];
-  return typeof custom === 'string' ? custom.trim() : '';
-}
-
-function mapMpStatus(mpStatus: string | undefined): PixPaymentStatus {
-  switch (mpStatus) {
+function mapMpStatus(status: string | undefined): PixPaymentStatus {
+  switch (status) {
     case 'approved':
       return 'aprovado';
     case 'cancelled':
@@ -105,34 +200,14 @@ function mapMpStatus(mpStatus: string | undefined): PixPaymentStatus {
   }
 }
 
-function sanitizeCpf(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  return raw.replace(/\D/g, '').slice(0, 11);
-}
-
-function isValidCpf(digits: string): boolean {
-  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) return false;
-  let sum = 0;
-  for (let i = 0; i < 9; i++) sum += Number(digits[i]) * (10 - i);
-  let check = (sum * 10) % 11;
-  if (check === 10) check = 0;
-  if (check !== Number(digits[9])) return false;
-
-  sum = 0;
-  for (let i = 0; i < 10; i++) sum += Number(digits[i]) * (11 - i);
-  check = (sum * 10) % 11;
-  if (check === 10) check = 0;
-  return check === Number(digits[10]);
-}
-
-function toPublicOrder(order: StoredOrder) {
+function toPublicOrder(order: StoredOrder): OrderRecord {
   return {
     id: order.id,
     date: order.date,
     method: order.method,
     amount: order.amount,
     status: order.status,
-    licenseKey: order.status === 'aprovado' ? order.licenseKey : 'Aguardando confirmação do pagamento',
+    licenseKey: order.status === 'aprovado' ? order.licenseKey || '' : '',
     version: order.version,
     fileSize: order.fileSize,
     buyer: {
@@ -141,28 +216,254 @@ function toPublicOrder(order: StoredOrder) {
       cpf: order.buyer.cpfLast4 ? `***.***.***-${order.buyer.cpfLast4}` : '',
     },
     pixCode: order.pixCode,
-    qrCodeBase64: order.qrCodeBase64,
+    ...(order.qrCodeBase64 ? { qrCodeBase64: order.qrCodeBase64 } : {}),
     expiresAt: order.expiresAt,
     mode: order.mode,
+    emailSent: Boolean(order.emailSentAt),
   };
 }
 
 function buildDemoPixCode(orderId: string, amount: number): string {
   const cleanId = orderId.replace(/[^A-Z0-9]/g, '');
-  const amt = amount.toFixed(2);
-  return `00020126580014br.gov.bcb.pix0136mlapps-sonaryvo-pix-placeholder-00005204000053039865405${amt}5802BR5915ML APPS DIGITAL6009SAO PAULO62190515${cleanId}PIX6304A1B2`;
+  return `00020126580014br.gov.bcb.pix0136mlapps-sonaryvo-demo-00005204000053039865405${amount.toFixed(
+    2,
+  )}5802BR5915ML APPS DIGITAL6009SAO PAULO62190515${cleanId}PIX6304A1B2`;
 }
 
-async function fetchMpPaymentStatus(mpPaymentId: string): Promise<PixPaymentStatus | null> {
-  if (!IS_LIVE_MODE || !/^\d+$/.test(mpPaymentId)) return null;
-  const response = await fetch(`https://api.mercadopago.com/v1/payments/${mpPaymentId}`, {
-    headers: {
-      Authorization: `Bearer ${MERCADO_PAGO_ACCESS_TOKEN}`,
-    },
-  });
-  if (!response.ok) return null;
+function signOrderToken(orderId: string): string {
+  return createOrderToken(TOKEN_SECRET, orderId);
+}
+
+function buildAccessUrl(orderId: string, next: 'confirmation' | 'portal'): string {
+  const token = signOrderToken(orderId);
+  const url = new URL(APP_URL);
+  url.pathname = '/api/orders/' + encodeURIComponent(orderId) + '/access';
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('token', token);
+  url.searchParams.set('next', next);
+  return url.toString();
+}
+
+function accessTarget(orderId: string, next: string): string {
+  const url = new URL(APP_URL);
+  url.pathname = '/';
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('pedido', orderId);
+  url.hash = next === 'portal' ? 'area-do-cliente' : 'compra-confirmada';
+  return url.toString();
+}
+
+async function fetchMpPayment(
+  paymentId: string,
+): Promise<{ rawStatus: string; mappedStatus: PixPaymentStatus } | null> {
+  if (!IS_LIVE || !/^\d+$/.test(paymentId)) return null;
+  let response: globalThis.Response;
+  try {
+    response = await fetch(`${MERCADO_PAGO_API_BASE}/v1/payments/${paymentId}`, {
+      headers: { Authorization: `Bearer ${MERCADO_PAGO_TOKEN}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    console.error('[mercadopago] consulta falhou:', errorMessage(error));
+    return null;
+  }
+  if (!response.ok) {
+    console.error(`[mercadopago] consulta retornou HTTP ${response.status}`);
+    return null;
+  }
   const data = (await response.json()) as { status?: string };
-  return mapMpStatus(data.status);
+  if (!data.status) return null;
+  return { rawStatus: data.status, mappedStatus: mapMpStatus(data.status) };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'erro desconhecido';
+}
+
+const fulfillmentLocks = new Set<string>();
+const emailLocks = new Set<string>();
+
+async function ensureOrderFulfillment(orderId: string): Promise<StoredOrder | null> {
+  if (fulfillmentLocks.has(orderId)) return getOrder(orderId);
+  fulfillmentLocks.add(orderId);
+  try {
+    const order = getOrder(orderId);
+    if (!order) return null;
+    if (order.mode !== 'live') return order;
+
+    let changed = false;
+    if (order.status === 'aprovado' && !order.licenseKey) {
+      try {
+        const license = await licenseClient.createLicense(
+          order.buyer.email,
+          `Pedido ${order.id} - ${order.buyer.name}`,
+        );
+        order.licenseId = license.id;
+        order.licenseKey = license.key;
+        order.licenseCreatedAt = Date.now();
+        changed = true;
+      } catch (error) {
+        console.error(`[license] falha ao criar licença do pedido ${order.id}:`, errorMessage(error));
+      }
+    }
+
+    if (
+      (order.status === 'cancelado' || order.status === 'expirado') &&
+      order.licenseId &&
+      !order.licenseRevokedAt
+    ) {
+      try {
+        await licenseClient.revokeLicense(order.licenseId);
+        order.licenseRevokedAt = Date.now();
+        changed = true;
+      } catch (error) {
+        console.error(`[license] falha ao revogar licença do pedido ${order.id}:`, errorMessage(error));
+      }
+    }
+
+    if (changed) {
+      order.updatedAt = Date.now();
+      upsertOrder(order);
+    }
+    return order;
+  } finally {
+    fulfillmentLocks.delete(orderId);
+  }
+}
+
+async function processEmailDelivery(orderId: string): Promise<void> {
+  if (emailLocks.has(orderId)) return;
+  emailLocks.add(orderId);
+  try {
+    const order = getOrder(orderId);
+    if (
+      !order ||
+      order.mode !== 'live' ||
+      order.status !== 'aprovado' ||
+      !order.licenseKey ||
+      order.emailSentAt ||
+      !mailer.configured
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (order.emailNextAttemptAt && order.emailNextAttemptAt > now) return;
+
+    try {
+      await mailer.sendPurchase(order, buildAccessUrl(order.id, 'confirmation'));
+      order.emailSentAt = Date.now();
+      order.emailNextAttemptAt = undefined;
+      order.emailLastError = undefined;
+    } catch (error) {
+      order.emailAttempts += 1;
+      order.emailLastError = errorMessage(error).slice(0, 500);
+      const backoffMs = Math.min(30 * 60_000, 60_000 * 2 ** Math.min(order.emailAttempts - 1, 5));
+      order.emailNextAttemptAt = Date.now() + backoffMs;
+      console.error(`[mail] falha ao enviar e-mail do pedido ${order.id}:`, order.emailLastError);
+    }
+    order.updatedAt = Date.now();
+    upsertOrder(order);
+  } finally {
+    emailLocks.delete(orderId);
+  }
+}
+
+async function refreshOrderPayment(order: StoredOrder): Promise<StoredOrder> {
+  if (order.mode === 'live' && order.mpPaymentId) {
+    const result = await fetchMpPayment(order.mpPaymentId);
+    if (result) {
+      let changed = false;
+      if (order.mpStatus !== result.rawStatus) {
+        order.mpStatus = result.rawStatus;
+        changed = true;
+      }
+      if (order.status !== result.mappedStatus) {
+        order.status = result.mappedStatus;
+        changed = true;
+      }
+      if (result.mappedStatus === 'aprovado' && !order.approvedAt) {
+        order.approvedAt = Date.now();
+        changed = true;
+      }
+      if (changed) {
+        order.updatedAt = Date.now();
+        upsertOrder(order);
+      }
+    }
+  }
+
+  if (order.status === 'pendente' && Date.now() > order.expiresAt) {
+    order.status = 'expirado';
+    order.updatedAt = Date.now();
+    upsertOrder(order);
+  }
+
+  await ensureOrderFulfillment(order.id);
+  if (order.mode === 'live') {
+    void processEmailDelivery(order.id);
+  }
+  return getOrder(order.id) || order;
+}
+
+async function reconcileOrders(): Promise<void> {
+  if (!IS_LIVE) return;
+  try {
+    for (const order of getPendingLiveOrders()) {
+      try {
+        await refreshOrderPayment(order);
+      } catch (error) {
+        console.error(`[reconcile] falha no pedido ${order.id}:`, errorMessage(error));
+      }
+    }
+    for (const order of getApprovedOrdersNeedingWork()) {
+      try {
+        await ensureOrderFulfillment(order.id);
+        await processEmailDelivery(order.id);
+      } catch (error) {
+        console.error(`[reconcile] falha na entrega ${order.id}:`, errorMessage(error));
+      }
+    }
+    for (const order of getCancelledOrdersWithActiveLicense()) {
+      try {
+        await ensureOrderFulfillment(order.id);
+      } catch (error) {
+        console.error(`[reconcile] falha na revogação ${order.id}:`, errorMessage(error));
+      }
+    }
+  } finally {
+    // No-op: the guard below prevents overlapping runs.
+  }
+}
+
+function asyncRoute(
+  handler: (req: Request, res: Response, next: NextFunction) => Promise<void>,
+): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, res, next) => {
+    handler(req, res, next).catch(next);
+  };
+}
+
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function rateLimit(name: string, max: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const now = Date.now();
+    const key = `${name}:${req.ip || 'unknown'}`;
+    const current = rateBuckets.get(key);
+    if (!current || current.resetAt <= now) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    if (current.count >= max) {
+      res.status(429).json({ error: 'Muitas tentativas. Aguarde e tente novamente.' });
+      return;
+    }
+    current.count += 1;
+    next();
+  };
 }
 
 function verifyMpWebhookSignature(req: Request, dataId: string): boolean {
@@ -170,85 +471,158 @@ function verifyMpWebhookSignature(req: Request, dataId: string): boolean {
   const xSignature = req.headers['x-signature'];
   const xRequestId = req.headers['x-request-id'];
   if (typeof xSignature !== 'string' || typeof xRequestId !== 'string') return false;
-
   const parts = Object.fromEntries(
     xSignature.split(',').map((entry) => {
-      const [k, v] = entry.split('=');
-      return [k?.trim(), v?.trim()];
-    })
+      const [key, value] = entry.split('=');
+      return [key?.trim(), value?.trim()];
+    }),
   );
   const ts = parts.ts;
   const v1 = parts.v1;
   if (!ts || !v1) return false;
-
   const manifest = `id:${dataId};request-id:${xRequestId};ts:${ts};`;
   const computed = crypto
     .createHmac('sha256', MERCADO_PAGO_WEBHOOK_SECRET)
     .update(manifest)
     .digest('hex');
-
   const a = Buffer.from(computed, 'utf8');
   const b = Buffer.from(v1, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-async function startServer() {
+function startReconciler(): void {
+  if (!IS_LIVE) return;
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await reconcileOrders();
+    } finally {
+      running = false;
+    }
+  };
+  void run();
+  const timer = setInterval(() => {
+    void run();
+  }, 30_000);
+  timer.unref();
+}
+
+async function startServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    next();
+  });
   app.use(express.json({ limit: '64kb' }));
 
-  // Public payment config (no secrets exposed)
-  app.get('/api/payments/config', (_req: Request, res: Response) => {
+  app.get('/api/health', (_req, res) => {
     res.json({
-      mode: IS_LIVE_MODE ? 'live' : 'demo',
+      ok: true,
+      service: 'sonaryvo-store',
+      mode: PAYMENT_MODE,
+      now: Date.now(),
+    });
+  });
+
+  app.get('/api/payments/config', (_req, res) => {
+    res.json({
+      mode: PAYMENT_MODE,
       provider: 'mercadopago',
       priceBrl: PRODUCT_PRICE_BRL,
       methods: ['pix'],
       version: PRODUCT_VERSION,
+      supportEmail: SUPPORT_EMAIL,
+      fileSize: PRODUCT_SIZE,
+      apkFilename: APK_FILENAME,
+      emailConfigured: mailer.configured,
+      licenseConfigured: licenseClient.configured,
     });
   });
 
-  // Create Pix payment charge (server-authoritative price & license key)
-  app.post('/api/payments/pix', async (req: Request, res: Response) => {
-    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const cpfDigits = sanitizeCpf(req.body?.cpf);
+  app.post(
+    '/api/payments/pix',
+    rateLimit('pix', 30, 15 * 60_000),
+    asyncRoute(async (req, res) => {
+      if (PAYMENT_MODE === 'unavailable') {
+        res.status(503).json({
+          error: 'Pagamento Pix indisponível no momento. Tente novamente mais tarde.',
+        });
+        return;
+      }
 
-    if (rawName.length < 3 || rawName.length > 120) {
-      res.status(400).json({ error: 'Informe o nome completo do comprador.' });
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 160) {
-      res.status(400).json({ error: 'Informe um endereço de e-mail válido.' });
-      return;
-    }
-    if (cpfDigits.length > 0 && !isValidCpf(cpfDigits)) {
-      res.status(400).json({ error: 'O CPF informado é inválido.' });
-      return;
-    }
+      const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const rawEmail =
+        typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const cpfDigits = CPF_DIGITS(req.body?.cpf);
 
-    const orderId = generateOrderId();
-    const licenseKey = generateLicenseKey();
-    const expiresAt = Date.now() + 15 * 60 * 1000;
+      if (rawName.length < 3 || rawName.length > 120) {
+        res.status(400).json({ error: 'Informe o nome completo do comprador.' });
+        return;
+      }
+      if (!isValidEmail(rawEmail)) {
+        res.status(400).json({ error: 'Informe um endereço de e-mail válido.' });
+        return;
+      }
+      if (cpfDigits.length > 0 && !isValidCpf(cpfDigits)) {
+        res.status(400).json({ error: 'O CPF informado é inválido.' });
+        return;
+      }
 
-    if (IS_LIVE_MODE) {
+      const now = Date.now();
+      const orderId = generateOrderId();
+      const expiresAt = now + 15 * 60_000;
+      const isDemo = !IS_LIVE;
+      const order: StoredOrder = {
+        id: orderId,
+        createdAt: now,
+        updatedAt: now,
+        date: formatDateBR(now),
+        method: isDemo ? 'Pix · Mercado Pago (Demonstração)' : 'Pix · Mercado Pago',
+        amount: PRODUCT_PRICE_BRL,
+        status: 'pendente',
+        mode: isDemo ? 'demo' : 'live',
+        buyer: {
+          name: rawName,
+          email: rawEmail,
+          ...(cpfDigits.length === 11 ? { cpfLast4: cpfDigits.slice(-4) } : {}),
+        },
+        pixCode: '',
+        expiresAt,
+        emailAttempts: 0,
+        version: PRODUCT_VERSION,
+        fileSize: PRODUCT_SIZE,
+        ...(isDemo ? { licenseKey: generateDemoLicenseKey(), licenseCreatedAt: now } : {}),
+      };
+
+      upsertOrder(order);
+
+      if (isDemo) {
+        order.pixCode = buildDemoPixCode(order.id, PRODUCT_PRICE_BRL);
+        order.updatedAt = Date.now();
+        upsertOrder(order);
+        appendOrderToSession(req, res, order.id, TOKEN_SECRET, IS_PROD);
+        res.status(201).json({ order: toPublicOrder(order) });
+        return;
+      }
+
       try {
         const nameParts = rawName.split(/\s+/);
         const firstName = nameParts[0] || rawName;
         const lastName = nameParts.slice(1).join(' ') || undefined;
-        const appUrl = (process.env.APP_URL || '').trim();
         const notificationUrl =
-          appUrl && /^https:\/\//.test(appUrl)
-            ? `${appUrl.replace(/\/$/, '')}/api/webhooks/mercadopago`
-            : undefined;
-
+          APP_URL.startsWith('https://') ? `${APP_URL}/api/webhooks/mercadopago` : undefined;
         const payload: Record<string, unknown> = {
           transaction_amount: PRODUCT_PRICE_BRL,
           description: `SONARYVO — Licença individual (${PRODUCT_VERSION})`,
           payment_method_id: 'pix',
-          external_reference: orderId,
-          date_of_expiration: new Date(expiresAt).toISOString(),
+          external_reference: order.id,
+          date_of_expiration: new Date(order.expiresAt).toISOString(),
           payer: {
             email: rawEmail,
             first_name: firstName,
@@ -260,19 +634,21 @@ async function startServer() {
           ...(notificationUrl ? { notification_url: notificationUrl } : {}),
         };
 
-        const mpRes = await fetch('https://api.mercadopago.com/v1/payments', {
+        const mpRes = await fetch(`${MERCADO_PAGO_API_BASE}/v1/payments`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${MERCADO_PAGO_ACCESS_TOKEN}`,
+            Authorization: `Bearer ${MERCADO_PAGO_TOKEN}`,
             'X-Idempotency-Key': crypto.randomUUID(),
           },
           body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(20_000),
         });
-
-        const mpData = (await mpRes.json()) as {
+        const mpData = (await mpRes.json().catch(() => ({}))) as {
           id?: number | string;
           status?: string;
+          message?: string;
+          error?: string;
           point_of_interaction?: {
             transaction_data?: {
               qr_code?: string;
@@ -281,226 +657,267 @@ async function startServer() {
           };
         };
 
-        if (!mpRes.ok || !mpData.id || !mpData.point_of_interaction?.transaction_data?.qr_code) {
+        const qrCode = mpData.point_of_interaction?.transaction_data?.qr_code;
+        if (!mpRes.ok || !mpData.id || !qrCode) {
+          console.error(
+            `[mercadopago] criação falhou HTTP ${mpRes.status}:`,
+            (mpData.message || mpData.error || 'resposta inválida').slice(0, 300),
+          );
+          deleteOrder(order.id);
           res.status(502).json({
-            error: 'Não foi possível gerar a cobrança Pix no Mercado Pago. Verifique os dados e tente novamente.',
+            error:
+              'Não foi possível gerar a cobrança Pix no Mercado Pago. Verifique os dados e tente novamente.',
           });
           return;
         }
 
-        const order: StoredOrder = {
-          id: orderId,
-          mpPaymentId: String(mpData.id),
-          date: formatTodayBR(),
-          method: 'Pix · Mercado Pago',
-          amount: PRODUCT_PRICE_BRL,
-          status: mapMpStatus(mpData.status),
-          licenseKey,
-          version: PRODUCT_VERSION,
-          fileSize: PRODUCT_SIZE,
-          buyer: {
-            name: rawName,
-            email: rawEmail,
-            cpfLast4: cpfDigits.length === 11 ? cpfDigits.slice(-4) : undefined,
-          },
-          pixCode: mpData.point_of_interaction.transaction_data.qr_code,
-          qrCodeBase64: mpData.point_of_interaction.transaction_data.qr_code_base64,
-          expiresAt,
-          mode: 'live',
-        };
+        order.mpPaymentId = String(mpData.id);
+        order.mpStatus = mpData.status;
+        order.status = mapMpStatus(mpData.status);
+        order.pixCode = qrCode;
+        order.qrCodeBase64 = mpData.point_of_interaction?.transaction_data?.qr_code_base64;
+        if (order.status === 'aprovado' && !order.approvedAt) {
+          order.approvedAt = Date.now();
+        }
+        order.updatedAt = Date.now();
+        upsertOrder(order);
+        appendOrderToSession(req, res, order.id, TOKEN_SECRET, IS_PROD);
 
-        orders.set(order.id, order);
-        res.status(201).json({
-          order: toPublicOrder(order),
-          orderToken: signOrderToken(order.id),
-        });
-        return;
-      } catch {
+        if (order.status === 'aprovado') {
+          await ensureOrderFulfillment(order.id);
+          void processEmailDelivery(order.id);
+        }
+        res.status(201).json({ order: toPublicOrder(getOrder(order.id) || order) });
+      } catch (error) {
+        console.error('[mercadopago] falha de comunicação:', errorMessage(error));
+        deleteOrder(order.id);
         res.status(502).json({
           error: 'Falha de comunicação com o Mercado Pago. Tente novamente em instantes.',
         });
+      }
+    }),
+  );
+
+  app.get(
+    '/api/orders',
+    asyncRoute(async (req, res) => {
+      const ids = readOrderSession(req, TOKEN_SECRET).filter((id) => getOrder(id));
+      res.json({ orders: getOrdersByIds(ids).map(toPublicOrder) });
+    }),
+  );
+
+  app.post(
+    '/api/orders/recover',
+    rateLimit('recover', 8, 15 * 60_000),
+    asyncRoute(async (req, res) => {
+      const email =
+        typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      if (!isValidEmail(email)) {
+        res.status(400).json({ error: 'Informe um endereço de e-mail válido.' });
         return;
       }
-    }
-
-    // Demo mode (when MERCADO_PAGO_ACCESS_TOKEN is not yet configured)
-    const demoOrder: StoredOrder = {
-      id: orderId,
-      date: formatTodayBR(),
-      method: 'Pix · Mercado Pago (Demonstração)',
-      amount: PRODUCT_PRICE_BRL,
-      status: 'pendente',
-      licenseKey,
-      version: PRODUCT_VERSION,
-      fileSize: PRODUCT_SIZE,
-      buyer: {
-        name: rawName,
-        email: rawEmail,
-        cpfLast4: cpfDigits.length === 11 ? cpfDigits.slice(-4) : undefined,
-      },
-      pixCode: buildDemoPixCode(orderId, PRODUCT_PRICE_BRL),
-      expiresAt,
-      mode: 'demo',
-    };
-
-    orders.set(demoOrder.id, demoOrder);
-    res.status(201).json({
-      order: toPublicOrder(demoOrder),
-      orderToken: signOrderToken(demoOrder.id),
-    });
-  });
-
-  // Poll payment status (ownership token required)
-  app.get('/api/payments/:orderId', async (req: Request, res: Response) => {
-    const orderId = decodeURIComponent(String(req.params.orderId || ''));
-    const token = extractBearerToken(req);
-
-    if (!verifyOrderToken(orderId, token)) {
-      res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
-      return;
-    }
-
-    const order = orders.get(orderId);
-    if (!order) {
-      res.status(404).json({ error: 'Pedido não encontrado.' });
-      return;
-    }
-
-    if (order.status === 'pendente' && Date.now() > order.expiresAt) {
-      order.status = 'expirado';
-    }
-
-    if (order.mode === 'live' && order.mpPaymentId && order.status === 'pendente') {
-      try {
-        const refreshed = await fetchMpPaymentStatus(order.mpPaymentId);
-        if (refreshed) {
-          order.status = refreshed;
-        }
-      } catch {
-        // Keep last known status if transient network failure occurs
+      if (!mailer.configured) {
+        res.status(503).json({
+          error: 'A recuperação por e-mail está temporariamente indisponível.',
+        });
+        return;
       }
-    }
 
-    res.json({ order: toPublicOrder(order) });
+      const orders = getOrdersByEmail(email, 20);
+      if (orders.length > 0) {
+        try {
+          await mailer.sendRecovery(
+            email,
+            orders.map((order) => ({
+              order,
+              accessUrl: buildAccessUrl(order.id, 'portal'),
+            })),
+          );
+        } catch (error) {
+          console.error('[mail] falha ao enviar recuperação:', errorMessage(error));
+          res.status(502).json({
+            error: 'Não foi possível enviar o e-mail agora. Tente novamente em instantes.',
+          });
+          return;
+        }
+      }
+      res.json({
+        ok: true,
+        message: 'Se houver pedidos para este e-mail, os links de acesso foram enviados.',
+      });
+    }),
+  );
+
+  app.post('/api/orders/signout', (req, res) => {
+    clearOrderSession(res, IS_PROD);
+    res.json({ ok: true });
   });
 
-  // Demo-only status switcher (blocked in live Mercado Pago mode)
-  app.post('/api/payments/:orderId/status', (req: Request, res: Response) => {
-    if (IS_LIVE_MODE) {
-      res.status(403).json({
-        error: 'Alteração manual de status indisponível com pagamento real ativo.',
-      });
-      return;
-    }
-
+  app.get('/api/orders/:orderId/access', (req, res) => {
     const orderId = decodeURIComponent(String(req.params.orderId || ''));
-    const token = extractBearerToken(req);
-    if (!verifyOrderToken(orderId, token)) {
-      res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    if (!verifyOrderToken(TOKEN_SECRET, orderId, token)) {
+      res.status(401).json({ error: 'Link de acesso inválido.' });
       return;
     }
-
-    const order = orders.get(orderId);
+    const order = getOrder(orderId);
     if (!order) {
       res.status(404).json({ error: 'Pedido não encontrado.' });
       return;
     }
-
-    const nextStatus = req.body?.status;
-    if (
-      nextStatus !== 'pendente' &&
-      nextStatus !== 'aprovado' &&
-      nextStatus !== 'expirado' &&
-      nextStatus !== 'cancelado'
-    ) {
-      res.status(400).json({ error: 'Status inválido.' });
-      return;
-    }
-
-    order.status = nextStatus;
-    if (nextStatus === 'pendente') {
-      order.expiresAt = Date.now() + 15 * 60 * 1000;
-    }
-
-    res.json({ order: toPublicOrder(order) });
+    appendOrderToSession(req, res, orderId, TOKEN_SECRET, IS_PROD);
+    const next = typeof req.query.next === 'string' && req.query.next === 'portal'
+      ? 'portal'
+      : 'confirmation';
+    res.redirect(302, accessTarget(orderId, next));
   });
 
-  // Mercado Pago webhook endpoint
-  app.post('/api/webhooks/mercadopago', async (req: Request, res: Response) => {
-    const dataId =
-      typeof req.query['data.id'] === 'string'
-        ? req.query['data.id']
-        : typeof req.body?.data?.id === 'string' || typeof req.body?.data?.id === 'number'
-          ? String(req.body.data.id)
-          : '';
+  app.get(
+    '/api/payments/:orderId',
+    asyncRoute(async (req, res) => {
+      const orderId = decodeURIComponent(String(req.params.orderId || ''));
+      if (!isOrderAuthorized(req, orderId, TOKEN_SECRET)) {
+        res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
+        return;
+      }
+      const order = getOrder(orderId);
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      const refreshed = await refreshOrderPayment(order);
+      res.json({ order: toPublicOrder(refreshed) });
+    }),
+  );
 
-    if (!dataId || !/^\d+$/.test(dataId)) {
-      res.status(200).json({ received: true });
-      return;
-    }
+  app.post(
+    '/api/payments/:orderId/status',
+    rateLimit('demo-status', 30, 15 * 60_000),
+    asyncRoute(async (req, res) => {
+      if (PAYMENT_MODE !== 'demo') {
+        res.status(403).json({
+          error: 'Alteração manual de status indisponível com pagamento real ativo.',
+        });
+        return;
+      }
+      const orderId = decodeURIComponent(String(req.params.orderId || ''));
+      if (!isOrderAuthorized(req, orderId, TOKEN_SECRET)) {
+        res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
+        return;
+      }
+      const order = getOrder(orderId);
+      if (!order) {
+        res.status(404).json({ error: 'Pedido não encontrado.' });
+        return;
+      }
+      const nextStatus = req.body?.status;
+      if (
+        nextStatus !== 'pendente' &&
+        nextStatus !== 'aprovado' &&
+        nextStatus !== 'expirado' &&
+        nextStatus !== 'cancelado'
+      ) {
+        res.status(400).json({ error: 'Status inválido.' });
+        return;
+      }
+      order.status = nextStatus;
+      if (nextStatus === 'pendente') {
+        order.expiresAt = Date.now() + 15 * 60_000;
+      }
+      if (nextStatus === 'aprovado' && !order.approvedAt) {
+        order.approvedAt = Date.now();
+      }
+      order.updatedAt = Date.now();
+      upsertOrder(order);
+      res.json({ order: toPublicOrder(order) });
+    }),
+  );
 
-    if (!verifyMpWebhookSignature(req, dataId)) {
-      res.status(401).json({ error: 'Assinatura do webhook inválida.' });
-      return;
-    }
-
-    try {
-      const mpStatus = await fetchMpPaymentStatus(dataId);
-      if (mpStatus) {
-        for (const order of orders.values()) {
-          if (order.mpPaymentId === dataId) {
-            order.status = mpStatus;
-            break;
+  app.post(
+    '/api/webhooks/mercadopago',
+    asyncRoute(async (req, res) => {
+      const dataId =
+        typeof req.query['data.id'] === 'string'
+          ? req.query['data.id']
+          : typeof req.body?.data?.id === 'string' || typeof req.body?.data?.id === 'number'
+            ? String(req.body.data.id)
+            : '';
+      if (!dataId || !/^\d+$/.test(dataId)) {
+        res.status(200).json({ received: true });
+        return;
+      }
+      if (!verifyMpWebhookSignature(req, dataId)) {
+        res.status(401).json({ error: 'Assinatura do webhook inválida.' });
+        return;
+      }
+      const order = getOrderByPaymentId(dataId);
+      if (!order) {
+        res.status(200).json({ received: true });
+        return;
+      }
+      try {
+        const result = await fetchMpPayment(dataId);
+        if (result) {
+          if (order.mpStatus !== result.rawStatus || order.status !== result.mappedStatus) {
+            order.mpStatus = result.rawStatus;
+            order.status = result.mappedStatus;
+            if (result.mappedStatus === 'aprovado' && !order.approvedAt) {
+              order.approvedAt = Date.now();
+            }
+            order.updatedAt = Date.now();
+            upsertOrder(order);
+          }
+          await ensureOrderFulfillment(order.id);
+          if (order.mode === 'live') {
+            void processEmailDelivery(order.id);
           }
         }
+      } catch (error) {
+        console.error(`[webhook] falha ao processar pagamento ${dataId}:`, errorMessage(error));
       }
-    } catch {
-      // Acknowledge receipt so Mercado Pago doesn't storm retries on transient read errors
-    }
+      res.status(200).json({ received: true });
+    }),
+  );
 
-    res.status(200).json({ received: true });
-  });
-
-  // Protected download endpoint (checks approved payment + bearer token)
-  app.get('/api/downloads/:orderId', (req: Request, res: Response) => {
+  app.get('/api/downloads/:orderId', (req, res) => {
     const orderId = decodeURIComponent(String(req.params.orderId || ''));
-    const token = extractBearerToken(req);
-
-    if (!verifyOrderToken(orderId, token)) {
-      res.status(401).json({ error: 'Token de download inválido.' });
+    if (!isOrderAuthorized(req, orderId, TOKEN_SECRET)) {
+      res.status(401).json({ error: 'Acesso não autorizado a este pedido.' });
       return;
     }
-
-    const order = orders.get(orderId);
+    const order = getOrder(orderId);
     if (!order || order.status !== 'aprovado') {
       res.status(403).json({ error: 'Download liberado apenas após aprovação do pagamento.' });
       return;
     }
-
-    const content = [
-      'SONARYVO — ML Apps Software Independente',
-      '============================================',
-      `Arquivo de referência: ${PRODUCT_APK_FILENAME}`,
-      `Versão: ${order.version} (ABI arm64-v8a)`,
-      `Pedido: ${order.id}`,
-      `Titular: ${order.buyer.name} <${order.buyer.email}>`,
-      `Chave de licença: ${order.licenseKey}`,
-      `Emitido em: ${new Date().toISOString()}`,
-      '',
-      'Nota: este manifesto valida a liberação do pedido pelo servidor.',
-    ].join('\n');
-
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${PRODUCT_APK_FILENAME.replace('.apk', '')}-manifesto.txt"`
-    );
-    res.send(content);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(APK_PATH);
+    } catch {
+      res.status(503).json({ error: 'APK indisponível no servidor no momento.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('Content-Disposition', `attachment; filename="${APK_FILENAME}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    const stream = fs.createReadStream(APK_PATH);
+    stream.on('error', (error) => {
+      console.error('[download] falha ao ler APK:', errorMessage(error));
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Não foi possível ler o APK.' });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
   });
 
-  // Mount Vite middleware in dev or serve static dist in production
-  const isProd = process.env.NODE_ENV === 'production';
-  if (!isProd) {
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Rota não encontrada.' });
+  });
+
+  if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -508,21 +925,47 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath = path.resolve(ROOT_DIR, 'dist');
     if (fs.existsSync(distPath)) {
       app.use(express.static(distPath));
-      app.use((_req: Request, res: Response) => {
+      app.use((_req, res) => {
         res.sendFile(path.join(distPath, 'index.html'));
       });
+    } else {
+      console.warn('[config] dist/ não encontrado; rode "npm run build" antes de iniciar.');
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SONARYVO server running on port ${PORT} (payments: ${IS_LIVE_MODE ? 'live' : 'demo'})`);
+  app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+    console.error(`[http] ${req.method} ${req.path}:`, errorMessage(error));
+    if (res.headersSent) return;
+    if (req.path.startsWith('/api')) {
+      res.status(500).json({ error: 'Erro interno do servidor.' });
+      return;
+    }
+    res.status(500).send('Erro interno do servidor.');
+  });
+
+  const server = app.listen(PORT, HOST, () => {
+    console.log(
+      `SONARYVO store em http://${HOST}:${PORT} (pagamento: ${PAYMENT_MODE}, e-mail: ${
+        mailer.configured ? 'configurado' : 'desconectado'
+      }, licenças: ${licenseClient.configured ? 'configuradas' : 'desconectadas'})`,
+    );
+  });
+  server.on('error', (error) => {
+    console.error('[http] falha ao subir servidor:', errorMessage(error));
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+const shutdown = () => {
+  closeStorage();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+startServer().catch((error) => {
+  console.error('Falha ao iniciar o servidor:', errorMessage(error));
   process.exit(1);
 });

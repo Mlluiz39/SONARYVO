@@ -35,6 +35,7 @@ export interface OrderRecord {
   qrCodeBase64?: string;
   expiresAt: number;
   mode?: 'live' | 'demo';
+  emailSent?: boolean;
 }
 
 export interface LinkedDevice {

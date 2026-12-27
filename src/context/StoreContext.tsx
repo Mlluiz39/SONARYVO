@@ -1,95 +1,42 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  INITIAL_DEVICES,
-  INITIAL_ORDER,
-  PRODUCT_PRICE_BRL,
-  PRODUCT_SIZE,
-  PRODUCT_VERSION,
-} from '../data/catalog';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { PRODUCT_VERSION } from '../data/catalog';
 import type {
   AppRoute,
   BuyerInfo,
   LegalDocKey,
-  LinkedDevice,
   OrderRecord,
   PixPaymentStatus,
 } from '../types/app';
 
-const STORAGE_KEY = 'sonaryvo_store_v1';
+const ACTIVE_ORDER_KEY = 'sonaryvo_active_order';
 
-interface PersistedState {
-  orders: OrderRecord[];
-  activeOrderId: string;
-  devices: LinkedDevice[];
-  isSignedIn: boolean;
-  accountEmail: string;
-}
-
-function formatTodayBR(): string {
-  const now = new Date();
-  const d = String(now.getDate()).padStart(2, '0');
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const y = now.getFullYear();
-  return `${d}/${m}/${y}`;
-}
-
-function formatNowBR(): string {
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  return `${formatTodayBR()} ${hh}:${mm}`;
-}
-
-function loadInitialState(): PersistedState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PersistedState>;
-      if (Array.isArray(parsed.orders) && parsed.orders.length > 0) {
-        return {
-          orders: parsed.orders,
-          activeOrderId: parsed.activeOrderId || parsed.orders[0].id,
-          devices: Array.isArray(parsed.devices) ? parsed.devices : INITIAL_DEVICES,
-          isSignedIn: typeof parsed.isSignedIn === 'boolean' ? parsed.isSignedIn : true,
-          accountEmail: parsed.accountEmail || parsed.orders[0].buyer.email,
-        };
-      }
-    }
-  } catch {
-    // Fallback to clean seed state if localStorage is unavailable or corrupted
-  }
-  return {
-    orders: [INITIAL_ORDER],
-    activeOrderId: INITIAL_ORDER.id,
-    devices: INITIAL_DEVICES,
-    isSignedIn: true,
-    accountEmail: INITIAL_ORDER.buyer.email,
-  };
-}
+export type StorePaymentMode = 'live' | 'demo' | 'unavailable' | 'loading';
 
 interface StoreContextValue {
   route: AppRoute;
   navigate: (nextRoute: AppRoute, sectionId?: string) => void;
   orders: OrderRecord[];
-  activeOrder: OrderRecord;
-  devices: LinkedDevice[];
-  isSignedIn: boolean;
-  accountEmail: string;
-  paymentMode: 'live' | 'demo';
-  createOrder: (buyer: BuyerInfo) => Promise<{ ok: true; order: OrderRecord } | { ok: false; error: string }>;
+  activeOrder: OrderRecord | null;
+  activeOrderId: string | null;
+  loadingOrders: boolean;
+  paymentMode: StorePaymentMode;
+  createOrder: (
+    buyer: BuyerInfo,
+  ) => Promise<{ ok: true; order: OrderRecord } | { ok: false; error: string }>;
   refreshActiveOrder: () => Promise<OrderRecord | null>;
   updateActiveOrderStatus: (status: PixPaymentStatus) => Promise<void>;
   openOrderPayment: (orderId: string) => void;
-  unlinkDevice: (deviceId: string) => void;
-  linkSampleDevice: () => void;
-  signOut: () => void;
-  signIn: (email: string) => void;
+  selectOrder: (orderId: string) => void;
+  recoverOrders: (
+    email: string,
+  ) => Promise<{ ok: true; message: string } | { ok: false; error: string }>;
+  signOut: () => Promise<void>;
+  downloadRelease: () => Promise<void>;
   legalDoc: LegalDocKey | null;
   openLegalDoc: (key: LegalDocKey) => void;
   closeLegalDoc: () => void;
   toastMessage: string | null;
   showToast: (message: string) => void;
-  downloadReleaseReceipt: (version?: string, apkFilename?: string) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -118,50 +65,109 @@ function parseHashToRoute(hash: string): { route: AppRoute; sectionId?: string }
   return { route: 'landing' };
 }
 
+function uniqueOrders(orders: OrderRecord[]): OrderRecord[] {
+  const seen = new Set<string>();
+  return orders.filter((order) => {
+    if (seen.has(order.id)) return false;
+    seen.add(order.id);
+    return true;
+  });
+}
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedState>(() => loadInitialState());
   const [route, setRoute] = useState<AppRoute>(() => parseHashToRoute(window.location.hash).route);
-  const [paymentMode, setPaymentMode] = useState<'live' | 'demo'>('demo');
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const [loadingOrders, setLoadingOrders] = useState(true);
+  const [paymentMode, setPaymentMode] = useState<StorePaymentMode>('loading');
   const [legalDoc, setLegalDoc] = useState<LegalDocKey | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Order access bearer tokens stay strictly in memory (never stored in localStorage)
-  const orderTokensRef = useRef<Record<string, string>>({});
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors in restricted frames
-    }
-  }, [state]);
 
   useEffect(() => {
     let active = true;
     fetch('/api/payments/config')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { mode?: 'live' | 'demo' } | null) => {
-        if (active && data && (data.mode === 'live' || data.mode === 'demo')) {
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { mode?: StorePaymentMode } | null) => {
+        if (!active) return;
+        if (data && (data.mode === 'live' || data.mode === 'demo' || data.mode === 'unavailable')) {
           setPaymentMode(data.mode);
+        } else {
+          setPaymentMode('unavailable');
         }
       })
       .catch(() => {
-        // Keep demo fallback silently if API config isn't reachable
+        if (active) setPaymentMode('unavailable');
       });
     return () => {
       active = false;
     };
   }, []);
 
-  const showToast = useCallback((message: string) => {
-    setToastMessage(message);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const response = await fetch('/api/orders', {
+          headers: { Accept: 'application/json' },
+          credentials: 'same-origin',
+        });
+        if (!response.ok) throw new Error('Não foi possível consultar os pedidos.');
+        const data = (await response.json()) as { orders?: OrderRecord[] };
+        const list = Array.isArray(data.orders) ? data.orders : [];
+        if (!active) return;
+        setOrders(list);
+
+        const params = new URLSearchParams(window.location.search);
+        const requested = params.get('pedido');
+        const stored = window.localStorage.getItem(ACTIVE_ORDER_KEY);
+        const chosen = [requested, stored, list[0]?.id].find(
+          (id): id is string => Boolean(id) && list.some((order) => order.id === id),
+        );
+        setActiveOrderId(chosen || null);
+
+        if (requested) {
+          params.delete('pedido');
+          const query = params.toString();
+          window.history.replaceState(
+            null,
+            '',
+            `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+          );
+        }
+      } catch {
+        if (!active) return;
+        setOrders([]);
+        setActiveOrderId(null);
+      } finally {
+        if (active) setLoadingOrders(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
+    try {
+      if (activeOrderId) {
+        window.localStorage.setItem(ACTIVE_ORDER_KEY, activeOrderId);
+      } else {
+        window.localStorage.removeItem(ACTIVE_ORDER_KEY);
+      }
+    } catch {
+      // Ignore storage quota/privacy errors.
+    }
+  }, [activeOrderId]);
+
+  useEffect(() => {
     if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 2800);
+    const timer = window.setTimeout(() => setToastMessage(null), 3200);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
+
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+  }, []);
 
   const navigate = useCallback((nextRoute: AppRoute, sectionId?: string) => {
     setRoute(nextRoute);
@@ -169,13 +175,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (window.location.hash !== targetHash) {
       window.history.pushState(null, '', targetHash || window.location.pathname);
     }
-
     if (sectionId) {
       window.setTimeout(() => {
-        const el = document.getElementById(sectionId);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        const element = document.getElementById(sectionId);
+        if (element) element.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 40);
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -188,8 +191,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setRoute(parsed.route);
       if (parsed.sectionId) {
         window.setTimeout(() => {
-          const el = document.getElementById(parsed.sectionId!);
-          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          const element = document.getElementById(parsed.sectionId!);
+          if (element) element.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 40);
       }
     };
@@ -197,54 +200,44 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  const activeOrder =
-    state.orders.find((o) => o.id === state.activeOrderId) || state.orders[0] || INITIAL_ORDER;
+  const activeOrder = orders.find((order) => order.id === activeOrderId) || null;
 
-  const upsertOrder = useCallback((incoming: OrderRecord, setActive = false) => {
-    setState((prev) => {
-      const exists = prev.orders.some((o) => o.id === incoming.id);
-      const nextOrders = exists
-        ? prev.orders.map((o) => (o.id === incoming.id ? incoming : o))
-        : [incoming, ...prev.orders];
-      return {
-        ...prev,
-        orders: nextOrders,
-        activeOrderId: setActive ? incoming.id : prev.activeOrderId,
-        isSignedIn: true,
-        accountEmail: incoming.buyer.email || prev.accountEmail,
-      };
+  const upsertOrder = useCallback((incoming: OrderRecord) => {
+    setOrders((current) => {
+      const exists = current.some((order) => order.id === incoming.id);
+      const next = exists
+        ? current.map((order) => (order.id === incoming.id ? incoming : order))
+        : [incoming, ...current];
+      return uniqueOrders(next);
     });
   }, []);
 
   const createOrder = useCallback(
     async (
-      buyer: BuyerInfo
+      buyer: BuyerInfo,
     ): Promise<{ ok: true; order: OrderRecord } | { ok: false; error: string }> => {
       try {
         const response = await fetch('/api/payments/pix', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
           body: JSON.stringify(buyer),
         });
-
-        const payload = (await response.json()) as {
+        const payload = (await response.json().catch(() => ({}))) as {
           order?: OrderRecord;
-          orderToken?: string;
           error?: string;
         };
-
-        if (!response.ok || !payload.order || !payload.orderToken) {
+        if (!response.ok || !payload.order) {
           return {
             ok: false,
             error: payload.error || 'Não foi possível gerar a cobrança Pix. Tente novamente.',
           };
         }
-
-        orderTokensRef.current[payload.order.id] = payload.orderToken;
-        if (payload.order.mode) {
+        upsertOrder(payload.order);
+        setActiveOrderId(payload.order.id);
+        if (payload.order.mode === 'live' || payload.order.mode === 'demo') {
           setPaymentMode(payload.order.mode);
         }
-        upsertOrder(payload.order, true);
         return { ok: true, order: payload.order };
       } catch {
         return {
@@ -253,17 +246,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         };
       }
     },
-    [upsertOrder]
+    [upsertOrder],
   );
 
   const refreshActiveOrder = useCallback(async (): Promise<OrderRecord | null> => {
-    const orderId = state.activeOrderId;
-    const token = orderTokensRef.current[orderId];
-    if (!token) return null;
-
+    if (!activeOrderId) return null;
     try {
-      const response = await fetch(`/api/payments/${encodeURIComponent(orderId)}`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const response = await fetch(`/api/payments/${encodeURIComponent(activeOrderId)}`, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
       });
       if (!response.ok) return null;
       const data = (await response.json()) as { order?: OrderRecord };
@@ -273,197 +264,164 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       return null;
     }
-  }, [state.activeOrderId, upsertOrder]);
+  }, [activeOrderId, upsertOrder]);
 
   const updateActiveOrderStatus = useCallback(
     async (status: PixPaymentStatus) => {
-      const orderId = state.activeOrderId;
-      const token = orderTokensRef.current[orderId];
-
-      if (token && paymentMode === 'demo') {
-        try {
-          const response = await fetch(`/api/payments/${encodeURIComponent(orderId)}/status`, {
+      if (!activeOrderId) return;
+      try {
+        const response = await fetch(
+          `/api/payments/${encodeURIComponent(activeOrderId)}/status`,
+          {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ status }),
-          });
-          if (response.ok) {
-            const data = (await response.json()) as { order?: OrderRecord };
-            if (data.order) {
-              upsertOrder(data.order);
-              return;
-            }
-          }
-        } catch {
-          // Fall through to local update only in demo mode
+          },
+        );
+        if (response.ok) {
+          const data = (await response.json()) as { order?: OrderRecord };
+          if (data.order) upsertOrder(data.order);
         }
-      }
-
-      if (paymentMode === 'demo') {
-        setState((prev) => ({
-          ...prev,
-          orders: prev.orders.map((order) =>
-            order.id === prev.activeOrderId
-              ? {
-                  ...order,
-                  status,
-                  expiresAt: status === 'pendente' ? Date.now() + 15 * 60 * 1000 : order.expiresAt,
-                }
-              : order
-          ),
-        }));
+      } catch {
+        // Keep the last known state if the demo update fails.
       }
     },
-    [paymentMode, state.activeOrderId, upsertOrder]
+    [activeOrderId, upsertOrder],
   );
 
   const openOrderPayment = useCallback(
     (orderId: string) => {
-      setState((prev) => ({ ...prev, activeOrderId: orderId }));
+      setActiveOrderId(orderId);
       navigate('pix');
     },
-    [navigate]
+    [navigate],
   );
 
-  const unlinkDevice = useCallback(
-    (deviceId: string) => {
-      setState((prev) => ({
-        ...prev,
-        devices: prev.devices.filter((d) => d.id !== deviceId),
-      }));
-      showToast('Aparelho desvinculado com sucesso.');
+  const selectOrder = useCallback(
+    (orderId: string) => {
+      if (orders.some((order) => order.id === orderId)) {
+        setActiveOrderId(orderId);
+      }
     },
-    [showToast]
+    [orders],
   );
 
-  const linkSampleDevice = useCallback(() => {
-    const newDevice: LinkedDevice = {
-      id: `dev-${Date.now()}`,
-      name: 'Samsung Galaxy S24',
-      os: 'Android 15',
-      abi: 'arm64-v8a',
-      lastCheck: formatNowBR(),
-    };
-    setState((prev) => ({
-      ...prev,
-      devices: [newDevice],
-    }));
-    showToast('Novo aparelho vinculado à chave de licença.');
-  }, [showToast]);
+  const recoverOrders = useCallback(
+    async (
+      email: string,
+    ): Promise<{ ok: true; message: string } | { ok: false; error: string }> => {
+      try {
+        const response = await fetch('/api/orders/recover', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          message?: string;
+          error?: string;
+        };
+        if (!response.ok) {
+          return {
+            ok: false,
+            error: data.error || 'Não foi possível enviar os links de acesso.',
+          };
+        }
+        return {
+          ok: true,
+          message:
+            data.message ||
+            'Se houver pedidos para este e-mail, os links de acesso foram enviados.',
+        };
+      } catch {
+        return { ok: false, error: 'Erro de conexão. Tente novamente.' };
+      }
+    },
+    [],
+  );
 
-  const signOut = useCallback(() => {
-    orderTokensRef.current = {};
-    setState((prev) => ({ ...prev, isSignedIn: false }));
+  const signOut = useCallback(async () => {
+    try {
+      await fetch('/api/orders/signout', { method: 'POST', credentials: 'same-origin' });
+    } catch {
+      // The local state is cleared even if the request fails.
+    }
+    setOrders([]);
+    setActiveOrderId(null);
+    try {
+      window.localStorage.removeItem(ACTIVE_ORDER_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
     navigate('landing');
     showToast('Sessão encerrada.');
   }, [navigate, showToast]);
 
-  const signIn = useCallback(
-    (email: string) => {
-      setState((prev) => ({
-        ...prev,
-        isSignedIn: true,
-        accountEmail: email.trim() || prev.accountEmail,
-      }));
-      showToast('Acesso restaurado na Área do cliente.');
-    },
-    [showToast]
-  );
-
-  const openLegalDoc = useCallback((key: LegalDocKey) => setLegalDoc(key), []);
-  const closeLegalDoc = useCallback(() => setLegalDoc(null), []);
-
-  const downloadReleaseReceipt = useCallback(
-    async (version = PRODUCT_VERSION, apkFilename = 'sonaryvo-v0.4.0-arm64.apk') => {
-      const token = orderTokensRef.current[activeOrder.id];
-
-      if (token && activeOrder.status === 'aprovado') {
-        try {
-          const response = await fetch(`/api/downloads/${encodeURIComponent(activeOrder.id)}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (response.ok) {
-            const blob = await response.blob();
-            const url = URL.createObjectURL(blob);
-            const anchor = document.createElement('a');
-            anchor.href = url;
-            anchor.download = `${apkFilename.replace('.apk', '')}-manifesto.txt`;
-            document.body.appendChild(anchor);
-            anchor.click();
-            document.body.removeChild(anchor);
-            URL.revokeObjectURL(url);
-            showToast(`Download do pacote ${version} liberado pelo servidor.`);
-            return;
-          }
-        } catch {
-          // Fall through to client fallback only in demo mode
-        }
-      }
-
-      if (activeOrder.mode === 'live' && activeOrder.status !== 'aprovado') {
-        showToast('O download é liberado após a aprovação do pagamento Pix.');
+  const downloadRelease = useCallback(async () => {
+    if (!activeOrder) {
+      showToast('Nenhum pedido selecionado.');
+      return;
+    }
+    if (activeOrder.status !== 'aprovado') {
+      showToast('O download é liberado após a aprovação do pagamento Pix.');
+      return;
+    }
+    try {
+      const response = await fetch(`/api/downloads/${encodeURIComponent(activeOrder.id)}`, {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/octet-stream' },
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        showToast(payload.error || 'Não foi possível baixar o APK.');
         return;
       }
-
-      const content = [
-        'SONARYVO — ML Apps Software Independente',
-        '============================================',
-        `Arquivo de referência: ${apkFilename}`,
-        `Versão: ${version} (ABI arm64-v8a)`,
-        `Pedido: ${activeOrder.id}`,
-        `Titular: ${activeOrder.buyer.name} <${activeOrder.buyer.email}>`,
-        `Valor: R$ ${PRODUCT_PRICE_BRL.toFixed(2)}`,
-        `Chave de licença: ${activeOrder.licenseKey}`,
-        `Tamanho: ${PRODUCT_SIZE}`,
-        `Emitido em: ${formatNowBR()}`,
-        '',
-        'Nota do modo demonstração:',
-        'Configure MERCADO_PAGO_ACCESS_TOKEN no servidor para ativar cobranças Pix reais.',
-      ].join('\n');
-
-      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') || '';
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const filename = match?.[1] || `SONARYVO-${PRODUCT_VERSION.replace(/^v/, '')}.apk`;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `${apkFilename.replace('.apk', '')}-manifesto.txt`;
+      anchor.download = filename;
+      anchor.rel = 'noopener';
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
+      showToast(`Download de ${filename} iniciado.`);
+    } catch {
+      showToast('Falha de conexão ao baixar o APK.');
+    }
+  }, [activeOrder, showToast]);
 
-      showToast(`Download do pacote ${version} iniciado.`);
-    },
-    [activeOrder, showToast]
-  );
+  const openLegalDoc = useCallback((key: LegalDocKey) => setLegalDoc(key), []);
+  const closeLegalDoc = useCallback(() => setLegalDoc(null), []);
 
   return (
     <StoreContext.Provider
       value={{
         route,
         navigate,
-        orders: state.orders,
+        orders,
         activeOrder,
-        devices: state.devices,
-        isSignedIn: state.isSignedIn,
-        accountEmail: state.accountEmail,
+        activeOrderId,
+        loadingOrders,
         paymentMode,
         createOrder,
         refreshActiveOrder,
         updateActiveOrderStatus,
         openOrderPayment,
-        unlinkDevice,
-        linkSampleDevice,
+        selectOrder,
+        recoverOrders,
         signOut,
-        signIn,
+        downloadRelease,
         legalDoc,
         openLegalDoc,
         closeLegalDoc,
         toastMessage,
         showToast,
-        downloadReleaseReceipt,
       }}
     >
       {children}
@@ -471,8 +429,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function useStore() {
-  const ctx = useContext(StoreContext);
-  if (!ctx) throw new Error('useStore deve ser usado dentro de StoreProvider.');
-  return ctx;
+export function useStore(): StoreContextValue {
+  const context = useContext(StoreContext);
+  if (!context) {
+    throw new Error('useStore precisa ser usado dentro de StoreProvider.');
+  }
+  return context;
 }
