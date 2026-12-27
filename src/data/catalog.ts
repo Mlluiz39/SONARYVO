@@ -72,8 +72,14 @@ export const TECHNICAL_SPECS = [
   { label: 'Tamanho do APK', value: '18,3 MB', mono: true },
   { label: 'Formatos de áudio suportados', value: 'MP3, FLAC, AAC, OGG, WAV', mono: true },
   {
+    label: 'Fontes de playlists',
+    value: 'Deezer, Spotify, YouTube, YouTube Music e CSV/TXT',
+    mono: false,
+  },
+  {
     label: 'Recursos disponíveis',
-    value: 'Player em segundo plano, MediaStore, pastas SAF, velocidade 0.5x–2.0x, timer',
+    value:
+      'Download de playlists em MP3 com tags e capa, player em segundo plano, MediaStore, pastas SAF, velocidade 0.5x–2.0x, timer',
     mono: false,
   },
   {

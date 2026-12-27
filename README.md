@@ -28,6 +28,8 @@ Loja oficial e portal de distribuição digital do **SONARYVO**, um reprodutor d
 
 Aplicação full-stack em **React + TypeScript** (Vite) servida por um backend **Express**, com persistência em **SQLite** nativo do Node.js 24+.
 
+A página de vendas destaca o download de playlists dos principais provedores: **Deezer, Spotify, YouTube, YouTube Music** e arquivos **CSV/TXT**, convertidas para MP3 com tags e capa, além da reprodução local no Android.
+
 A loja está preparada para:
 
 - vender a licença individual do SONARYVO por **Pix do Mercado Pago** (`R$ 39,90`);
@@ -46,6 +48,7 @@ O produto vendido é o **SONARYVO v0.5.2**:
 | Plataforma | Android 7.0+ (API 24–35) · ABI `arm64-v8a` |
 | Tamanho do APK | 18,3 MB |
 | SHA-256 | `099f06d3568b74f8ca31b8e7ff01c752458fe68f6a35ad01e19b9ba32638283b` |
+| Fontes de playlist | Deezer, Spotify, YouTube, YouTube Music, CSV/TXT |
 | Licenciamento | 1 aparelho ativo por chave (`SNRYV-...`) |
 | Entrega | download protegido do APK + e-mail com a chave |
 

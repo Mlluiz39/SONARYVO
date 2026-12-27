@@ -11,6 +11,8 @@ import { SharedHeader } from '../components/Header';
 import { useStore } from '../context/StoreContext';
 import { formatBRL, PRODUCT_PRICE_BRL, PRODUCT_VERSION, TECHNICAL_SPECS } from '../data/catalog';
 
+const PLAYLIST_SOURCES = ['Deezer', 'Spotify', 'YouTube', 'YouTube Music', 'CSV / TXT'];
+
 export function LandingPage() {
   const { navigate, openLegalDoc } = useStore();
 
@@ -36,8 +38,8 @@ export function LandingPage() {
               </h1>
 
               <p className="font-body text-[18px] leading-7 text-light-on-surface-variant max-w-prose">
-                Um reprodutor de músicas para Android, desenvolvido para quem prefere ter controle
-                sobre sua própria biblioteca musical.
+                Baixe playlists do Deezer, Spotify, YouTube e YouTube Music em MP3 com tags e capa
+                e reproduza sua biblioteca no Android, do seu jeito.
               </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -75,21 +77,100 @@ export function LandingPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-12 border-b border-light-outline-variant">
             <div className="lg:col-span-4">
               <span className="font-mono text-[12px] leading-[18px] text-light-on-surface-variant">
-                Arquitetura funcional
+                Conversão + reprodução
               </span>
             </div>
             <div className="lg:col-span-8">
               <h2 className="font-headline text-[28px] leading-[34px] md:text-[36px] md:leading-[42px] tracking-[-0.015em] font-semibold text-light-on-surface text-balance">
-                Construído para reprodução local direta, sem distrações.
+                Do link da playlist ao MP3. E do MP3 ao seu player.
               </h2>
             </div>
           </div>
 
-          {/* 01: Reprodução */}
+          {/* 01: Download de playlists */}
           <article className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-12 border-b border-light-outline-variant">
             <div className="lg:col-span-5 flex flex-col gap-4">
               <div className="flex items-center gap-2 font-mono text-[12px] leading-[18px]">
                 <span className="text-light-on-surface-variant tabular-nums">01</span>
+                <span className="text-light-outline-variant" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-success font-medium">Implementado</span>
+              </div>
+              <h3 className="font-headline text-[24px] leading-[30px] font-medium text-light-on-surface">
+                Baixe playlists em MP3
+              </h3>
+              <p className="font-body text-[18px] leading-7 text-light-on-surface-variant">
+                Importe playlists dos principais provedores e receba as faixas em MP3, prontas
+                para tocar no seu Android.
+              </p>
+              <p className="font-body text-[15px] leading-6 text-light-on-surface-variant">
+                O SONARYVO lê a playlist, resolve as faixas, baixa o áudio e converte para MP3 com
+                tags ID3 e capa. Também aceita uma lista em CSV ou TXT com uma faixa por linha.
+              </p>
+              <p className="font-body text-[12px] leading-5 text-light-on-surface-variant">
+                Use apenas playlists e conteúdos que você tem direito de acessar. O SONARYVO é um
+                projeto independente, sem vínculo com Deezer, Spotify, YouTube ou Google.
+              </p>
+            </div>
+            <div className="lg:col-span-7">
+              <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-6 md:p-8">
+                <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-light-outline-variant">
+                  <div>
+                    <span className="font-mono text-[12px] text-light-on-surface-variant">
+                      Fontes de playlist
+                    </span>
+                    <p className="font-headline text-[20px] leading-7 font-medium text-light-on-surface mt-1">
+                      Cole o link. A playlist vira MP3.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-sm bg-success-container text-on-success-container border border-success/20 font-mono text-[12px] whitespace-nowrap">
+                    Download + conversão
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-5">
+                  {PLAYLIST_SOURCES.map((source) => (
+                    <div
+                      key={source}
+                      className="flex items-center justify-center px-3 py-3.5 bg-light-surface-container-low border border-light-outline-variant rounded font-mono text-[13px] text-light-on-surface text-center"
+                    >
+                      {source}
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-5 grid grid-cols-3 gap-3 pt-5 border-t border-light-outline-variant">
+                  <div>
+                    <span className="font-label text-[11px] font-medium text-light-on-surface-variant">
+                      Saída
+                    </span>
+                    <p className="font-mono text-[13px] text-light-on-surface mt-0.5">MP3</p>
+                  </div>
+                  <div>
+                    <span className="font-label text-[11px] font-medium text-light-on-surface-variant">
+                      Qualidade
+                    </span>
+                    <p className="font-mono text-[13px] text-light-on-surface mt-0.5">
+                      128–320 kbps
+                    </p>
+                  </div>
+                  <div>
+                    <span className="font-label text-[11px] font-medium text-light-on-surface-variant">
+                      Metadados
+                    </span>
+                    <p className="font-mono text-[13px] text-light-on-surface mt-0.5">
+                      Tags + capa
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          {/* 02: Reprodução */}
+          <article className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-12 border-b border-light-outline-variant">
+            <div className="lg:col-span-5 flex flex-col gap-4">
+              <div className="flex items-center gap-2 font-mono text-[12px] leading-[18px]">
+                <span className="text-light-on-surface-variant tabular-nums">02</span>
                 <span className="text-light-outline-variant" aria-hidden="true">
                   ·
                 </span>
@@ -112,14 +193,14 @@ export function LandingPage() {
             </div>
           </article>
 
-          {/* 02: Controle de áudio */}
+          {/* 03: Controle de áudio */}
           <article className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-12 border-b border-light-outline-variant">
             <div className="lg:col-span-7 order-2 lg:order-1">
               <AudioControlPreview />
             </div>
             <div className="lg:col-span-5 order-1 lg:order-2 flex flex-col gap-4">
               <div className="flex items-center gap-2 font-mono text-[12px] leading-[18px]">
-                <span className="text-light-on-surface-variant tabular-nums">02</span>
+                <span className="text-light-on-surface-variant tabular-nums">03</span>
                 <span className="text-light-outline-variant" aria-hidden="true">
                   ·
                 </span>
@@ -138,11 +219,11 @@ export function LandingPage() {
             </div>
           </article>
 
-          {/* 03: Sua biblioteca */}
+          {/* 04: Sua biblioteca */}
           <article className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-12 border-b border-light-outline-variant">
             <div className="lg:col-span-5 flex flex-col gap-4">
               <div className="flex items-center gap-2 font-mono text-[12px] leading-[18px]">
-                <span className="text-light-on-surface-variant tabular-nums">03</span>
+                <span className="text-light-on-surface-variant tabular-nums">04</span>
                 <span className="text-light-outline-variant" aria-hidden="true">
                   ·
                 </span>
@@ -164,14 +245,14 @@ export function LandingPage() {
             </div>
           </article>
 
-          {/* 04: Armazenamento local e nuvem */}
+          {/* 05: Armazenamento local e nuvem */}
           <article className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center py-12 border-b border-light-outline-variant">
             <div className="lg:col-span-7 order-2 lg:order-1">
               <CloudStoragePreview />
             </div>
             <div className="lg:col-span-5 order-1 lg:order-2 flex flex-col gap-4">
               <div className="flex items-center gap-2 font-mono text-[12px] leading-[18px]">
-                <span className="text-light-on-surface-variant tabular-nums">04</span>
+                <span className="text-light-on-surface-variant tabular-nums">05</span>
                 <span className="text-light-outline-variant" aria-hidden="true">
                   ·
                 </span>
