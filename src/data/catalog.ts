@@ -1,7 +1,7 @@
 import type { DemoTrack, LegalDocKey, ReleaseEntry } from '../types/app';
 
 export const PRODUCT_PRICE_BRL = 39.9;
-export const PRODUCT_VERSION = 'v0.5.2';
+export const PRODUCT_VERSION = 'v0.5.3';
 export const PRODUCT_SIZE = '18,3 MB';
 export const PRODUCT_ARCH = 'arm64-v8a';
 export const SUPPORT_EMAIL = 'mlluizdevtech@gmail.com';
@@ -68,7 +68,7 @@ export const DEMO_TRACKS: DemoTrack[] = [
 export const TECHNICAL_SPECS = [
   { label: 'Plataforma', value: 'Android (ABI arm64-v8a)', mono: true },
   { label: 'Versão mínima do Android', value: 'Android 7.0 (API 24) · Target API 35', mono: true },
-  { label: 'Versão atual do aplicativo', value: 'v0.5.2 (release assinado)', mono: true },
+  { label: 'Versão atual do aplicativo', value: 'v0.5.3 (release assinado)', mono: true },
   { label: 'Tamanho do APK', value: '18,3 MB', mono: true },
   { label: 'Formatos de áudio suportados', value: 'MP3, FLAC, AAC, OGG, WAV', mono: true },
   {
@@ -87,10 +87,28 @@ export const TECHNICAL_SPECS = [
     value: 'Licença individual · 1 aparelho ativo por chave (RSA Keystore)',
     mono: false,
   },
-  { label: 'Data da última atualização', value: '27/12/2026', mono: true },
+  { label: 'Data da última atualização', value: '30/12/2026', mono: true },
 ];
 
 export const RELEASE_HISTORY: ReleaseEntry[] = [
+  {
+    version: 'v0.5.3',
+    date: '30/12/2026',
+    isoDate: '2026-12-30',
+    size: '18,3 MB',
+    apkFilename: 'SONARYVO-0.5.3.apk',
+    compatibility: 'Compatibilidade: Android 7.0+ (API 24–35) · ABI arm64-v8a',
+    sha256: '29bc357733aae50752f7389cc9dc1ad7ff0b895912339eb1e0139c0c9b51808f',
+    isCurrent: true,
+    added: [
+      'O app agora lembra a aba atual, o filtro de pasta da Biblioteca e a fila do Player ao ser reaberto.',
+      'O botão físico Voltar do Android retorna à tela inicial (Downloads) em vez de encerrar o app; o encerramento fica no botão Sair do app.',
+    ],
+    improved: [
+      'Novo botão Sair do app no topo das abas, em Ajustes e ajuda e na tela de ativação de licença.',
+      'Sair do app encerra a reprodução em andamento, o backend local e remove o app da lista de recentes.',
+    ],
+  },
   {
     version: 'v0.5.2',
     date: '27/12/2026',
@@ -99,7 +117,6 @@ export const RELEASE_HISTORY: ReleaseEntry[] = [
     apkFilename: 'SONARYVO-0.5.2.apk',
     compatibility: 'Compatibilidade: Android 7.0+ (API 24–35) · ABI arm64-v8a',
     sha256: '099f06d3568b74f8ca31b8e7ff01c752458fe68f6a35ad01e19b9ba32638283b',
-    isCurrent: true,
     added: [
       'Nova identidade SONARYVO, pacote com.sonaryvo.app e assinatura própria de release.',
       'Tema claro/escuro e novo layout Cobalt Hi-Fi com fontes incorporadas e navegação inferior.',
@@ -118,7 +135,7 @@ export const INSTALL_STEPS = [
     bodyPrefix: 'Após a confirmação do Pix ou na sua ',
     linkLabel: 'Área do cliente',
     bodyMiddle: ', faça o download do arquivo ',
-    code: 'SONARYVO-0.5.2.apk',
+    code: 'SONARYVO-0.5.3.apk',
     bodySuffix: ' diretamente no navegador do aparelho Android.',
   },
   {

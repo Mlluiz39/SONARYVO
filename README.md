@@ -8,7 +8,7 @@ Loja oficial e portal de distribuição digital do **SONARYVO**, um reprodutor d
 
 <br />
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.5.2-0037b0?style=flat-square&labelColor=11131b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-v0.5.3-0037b0?style=flat-square&labelColor=11131b)
 ![Plataforma](https://img.shields.io/badge/Android-7.0%2B%20%7C%20arm64--v8a-1d4ed8?style=flat-square&labelColor=11131b)
 ![React](https://img.shields.io/badge/React-19-1d4ed8?style=flat-square&labelColor=11131b)
 ![Vite](https://img.shields.io/badge/Vite-8-1d4ed8?style=flat-square&labelColor=11131b)
@@ -41,13 +41,13 @@ A loja está preparada para:
 - manter a sessão do comprador em cookie **HttpOnly** assinado por HMAC;
 - exibir termos, privacidade, reembolso e licenciamento.
 
-O produto vendido é o **SONARYVO v0.5.2**:
+O produto vendido é o **SONARYVO v0.5.3**:
 
 | Parâmetro | Especificação |
 | :--- | :--- |
 | Plataforma | Android 7.0+ (API 24–35) · ABI `arm64-v8a` |
 | Tamanho do APK | 18,3 MB |
-| SHA-256 | `099f06d3568b74f8ca31b8e7ff01c752458fe68f6a35ad01e19b9ba32638283b` |
+| SHA-256 | `29bc357733aae50752f7389cc9dc1ad7ff0b895912339eb1e0139c0c9b51808f` |
 | Fontes de playlist | Deezer, Spotify, YouTube, YouTube Music, CSV/TXT |
 | Licenciamento | 1 aparelho ativo por chave (`SNRYV-...`) |
 | Entrega | download protegido do APK + e-mail com a chave |
@@ -181,7 +181,7 @@ A loja é publicada em `https://sonaryvo.mlluizdevtech.com.br` na VPS `juuh` (Ub
 ### Checklist de produção
 
 1. Build do cliente e do servidor: `npm ci && npm run build`.
-2. APK em `release/SONARYVO-0.5.2.apk`.
+2. APK em `release/SONARYVO-0.5.3.apk`.
 3. `.env` com credenciais live, `APP_URL` HTTPS, `DOWNLOAD_TOKEN_SECRET` e `LICENSE_ADMIN_TOKEN`.
 4. Gmail configurado com senha de app.
 5. Worker de licenças publicado e acessível; a chave privada do Worker corresponde à pública do APK.

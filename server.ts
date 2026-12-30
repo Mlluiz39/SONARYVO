@@ -61,8 +61,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = (process.env.HOST || '127.0.0.1').trim();
 
 const PRODUCT_PRICE_BRL = 39.9;
-const PRODUCT_VERSION = 'v0.5.2';
-const APK_FILENAME = 'SONARYVO-0.5.2.apk';
+const PRODUCT_VERSION = 'v0.5.3';
+const APK_FILENAME = 'SONARYVO-0.5.3.apk';
 const APK_PATH = path.resolve(
   ROOT_DIR,
   (process.env.APK_PATH || path.join('release', APK_FILENAME)).trim(),
